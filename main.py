@@ -5,6 +5,7 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 from datetime import datetime, timedelta
+import serial.tools.list_ports
 
 from database import (
     create_tables,
@@ -43,6 +44,8 @@ from database import (
     list_usability_test_results,
     export_usability_test_results_csv,
     export_usability_test_results_pdf,
+    get_setting, set_setting, migrate_legacy_port,
+    get_coordinates, set_coordinates, list_coordinates, populate_default_coordinates,
 )
 
 APP_TITLE = "Golgi - Protótipo de Dispensação HU-USP"
@@ -208,6 +211,8 @@ def menu_farmaceutico(root, nusp):
         ("Consultar estoque", lambda: mostrar_estoque(root, nusp)),
         ("Relatórios e rastreabilidade", lambda: mostrar_relatorios(root, nusp)),
         ("Gerenciamento de usuários", lambda: abrir_cadastro_usuario(root, nusp)),
+        ("Seleção de porta serial", lambda: mostrar_portas(root, nusp)),
+        ("Calibração de coordenadas", lambda: mostrar_calibracao(root, nusp)),
     ])
 
 
@@ -261,6 +266,100 @@ def abrir_cadastro_usuario(root=None, nusp=None):
     tk.Button(janela, text="Salvar usuário", command=lambda: salvar_usuario(campos["nome"], campos["nusp"], campos["senha"], campos["usertype"], janela)).pack(pady=14)
 
 
+def _get_esp_port():
+    return get_setting("esp_port", "") or ""
+
+def _enviar_coordenadas_lote(items):
+    """
+    Envia coordenadas para a ESP32, UMA mensagem por UNIDADE física a dispensar.
+    Ex.: Dipirona x2 -> envia 'coord:X,Z' duas vezes para a posição da Dipirona.
+         Omeprazol x1 -> envia 'coord:X,Z' uma vez.
+    Se 3 medicamentos diferentes têm a mesma posição, a posição é repetida 3 vezes.
+    Retorna (ok: bool, erros: list[str], enviados: list[str]).
+    """
+    from arduino_communication import ArduinoCommunication
+
+    port = _get_esp_port()
+    if not port:
+        return False, ["porta ESP não configurada"], []
+
+    # Monta a lista de envios: um por unidade pendente
+    envios = []
+    for item in items:
+        label = item.get("position_label")
+        if not label:
+            return False, [f"{item.get('name')}: medicamento sem posição cadastrada"], []
+
+        coords = get_coordinates(label)
+        if not coords:
+            return False, [f"{item.get('name')} ({label}): coordenadas não cadastradas"], []
+
+        qty = int(item.get("quantity") or 1)
+        already = get_item_dispensed_count(item["id"])
+        remaining = max(qty - already, 0)
+
+        # Uma entrada por unidade pendente (repetidas inclusas)
+        for i in range(remaining):
+            envios.append((label, item.get("name"), coords[0], coords[1], already + i + 1, qty))
+
+    if not envios:
+        return True, [], []   # nada a enviar
+
+    comm = ArduinoCommunication()
+    if not comm.connect(port):
+        return False, [f"não foi possível conectar em {port}"], []
+
+    enviados = []
+    for label, nome, x, z, num, total in envios:
+        try:
+            payload = f"coord:{x:.1f},{z:.1f}"
+            comm.send_message(payload.encode("utf-8"))
+            enviados.append(f"{nome} — unidade {num}/{total} ({label}) → {payload}")
+        except Exception as e:
+            return False, [f"{nome} unidade {num}/{total} ({label}): {e}"], enviados
+    return True, [], enviados
+
+def mostrar_calibracao(root, nusp):
+    wrapper = frame_base(root, "Calibração de coordenadas do braço", nusp)
+    info_banner(
+        wrapper,
+        "Ajuste os valores de X e Z (em cm) para cada posição. Os valores atuais foram gerados como provisórios (10 cm por linha/coluna).",
+    ).pack(fill="x", pady=(0, 10))
+
+    rows = list_coordinates()
+    if not rows:
+        tk.Label(wrapper, text="Nenhuma coordenada cadastrada ainda. Cadastre medicamentos para popular posições.").pack(anchor="w", pady=8)
+        add_fixed_footer(wrapper, [("Repopular com default (10 cm)", lambda: (populate_default_coordinates(10.0), mostrar_calibracao(root, nusp))), ("Voltar ao menu", lambda: menu_tipo(root, nusp))])
+        return
+
+    cols = ("label", "x", "z", "upd")
+    tree = ttk.Treeview(wrapper, columns=cols, show="headings", height=15)
+    for c, h, w in [("label", "Posição", 100), ("x", "X (cm)", 100), ("z", "Z (cm)", 100), ("upd", "Atualizado em", 200)]:
+        tree.heading(c, text=h); tree.column(c, width=w)
+    tree.pack(fill="both", expand=True, pady=8)
+    for r in rows:
+        tree.insert("", "end", values=(r["position_label"], f"{r['x']:.1f}", f"{r['z']:.1f}", r["updated_at"]))
+
+    form = tk.Frame(wrapper)
+    form.pack(anchor="w", pady=8)
+    tk.Label(form, text="Posição:").grid(row=0, column=0, sticky="w")
+    pos_entry = tk.Entry(form, width=12); pos_entry.grid(row=0, column=1, padx=6)
+    tk.Label(form, text="X (cm):").grid(row=0, column=2, sticky="w")
+    x_entry = tk.Entry(form, width=10); x_entry.grid(row=0, column=3, padx=6)
+    tk.Label(form, text="Z (cm):").grid(row=0, column=4, sticky="w")
+    z_entry = tk.Entry(form, width=10); z_entry.grid(row=0, column=5, padx=6)
+
+    def salvar():
+        try:
+            set_coordinates(pos_entry.get().strip(), float(x_entry.get()), float(z_entry.get()))
+            messagebox.showinfo("Salvo", "Coordenada atualizada.")
+            mostrar_calibracao(root, nusp)
+        except Exception as erro:
+            messagebox.showerror("Erro", str(erro))
+
+    tk.Button(form, text="Salvar/atualizar", command=salvar).grid(row=0, column=6, padx=8)
+    add_fixed_footer(wrapper, [("Repopular default (10 cm)", lambda: (populate_default_coordinates(10.0), mostrar_calibracao(root, nusp))), ("Voltar ao menu", lambda: menu_tipo(root, nusp))])
+
 def mostrar_login(root):
     limpar_tela(root)
     outer = tk.Frame(root, bg=COLORS["bg"])
@@ -311,7 +410,39 @@ def mostrar_login(root):
         fg=COLORS["muted"], bg=COLORS["surface"], font=("Arial", 10), wraplength=360, justify="center"
     ).pack(pady=(6, 0))
 
+def mostrar_portas(root, nusp):
+    wrapper = frame_base(root, "Seleção de porta serial", nusp)
+    info_banner(
+        wrapper,
+        "Portas USB detectadas. A porta selecionada será usada para enviar as coordenadas ao robô durante a dispensação.",
+    ).pack(fill="x", pady=(0, 10))
 
+    current = _get_esp_port()
+    ports = list(serial.tools.list_ports.comports())
+
+    if not ports:
+        tk.Label(wrapper, text="Nenhuma porta serial detectada no momento.", fg=COLORS["danger"]).pack(anchor="w", pady=10)
+        add_fixed_footer(wrapper, [("Voltar ao menu", lambda: menu_tipo(root, nusp))])
+        return
+
+    for p in ports:
+        row = tk.Frame(wrapper, bg=COLORS["surface"], padx=12, pady=8, highlightbackground=COLORS["border"], highlightthickness=1)
+        row.pack(anchor="w", fill="x", pady=4)
+
+        if p.device == current:
+            tk.Label(row, text=f"● {p.device} — {p.description}  (atual)", fg=COLORS["success"], bg=COLORS["surface"], font=("Arial", 12, "bold")).pack(side="left")
+        else:
+            tk.Label(row, text=f"○ {p.device} — {p.description}", bg=COLORS["surface"]).pack(side="left")
+
+            def selecionar(dev=p.device):
+                set_setting("esp_port", dev)
+                messagebox.showinfo("Porta atualizada", f"Porta definida para {dev}.")
+                mostrar_portas(root, nusp)
+
+            tk.Button(row, text="Selecionar", command=selecionar).pack(side="right")
+
+    tk.Label(wrapper, text=f"Porta em uso: {current or '(nenhuma)'}", fg=COLORS["muted"], bg=COLORS["bg"]).pack(anchor="w", pady=(12, 4))
+    add_fixed_footer(wrapper, [("Voltar ao menu", lambda: menu_tipo(root, nusp))])
 
 def mostrar_dados_teste_preparados(resumo):
     janela = tk.Toplevel()
@@ -1040,13 +1171,87 @@ def mostrar_dispensacao(root, nusp, prescricao):
 
 
 def gerar_relatorio_dispensacao(root, nusp, prescricao):
+    janela = tk.Toplevel(root)
+    janela.title("Escolher formato do PDF")
+    janela.geometry("520x260")
+    janela.configure(bg=COLORS["bg"])
+    janela.transient(root)
+    janela.grab_set()
+
+    tk.Label(janela, text="Qual modelo de relatório deseja gerar?",
+             font=("Arial", 15, "bold"), bg=COLORS["bg"], fg=COLORS["text"]).pack(pady=(20, 6))
+    tk.Label(janela, text="Os dois modelos abrem no visualizador padrão; use Ctrl+P para imprimir.",
+             fg=COLORS["muted"], bg=COLORS["bg"]).pack(pady=(0, 14))
+
+    def gerar_dummy():
+        janela.destroy()
+        _gerar_pdf_dispensacao_dummy(root, nusp, prescricao)
+
+    def gerar_recibo():
+        janela.destroy()
+        _gerar_recibo_hu(root, nusp, prescricao)
+
+    tk.Button(janela, text="Relatório de dispensação (padrão Golgi)", width=46, command=gerar_dummy).pack(pady=6)
+    tk.Button(janela, text="Recibo institucional HU", width=46, command=gerar_recibo).pack(pady=6)
+    tk.Button(janela, text="Cancelar", width=46, command=janela.destroy).pack(pady=(14, 0))
+
+
+def _gerar_pdf_dispensacao_dummy(root, nusp, prescricao):
     try:
-        filepath = os.path.join(tempfile.gettempdir(), f"golgi_relatorio_dispensacao_{prescricao['id']}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf")
+        filepath = os.path.join(
+            tempfile.gettempdir(),
+            f"golgi_relatorio_dispensacao_{prescricao['id']}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf",
+        )
         saved = export_dispensation_report_pdf(filepath, prescricao["id"], nusp)
         _open_file_for_printing(saved)
-        messagebox.showinfo("Relatório aberto", "O relatório de dispensação foi gerado e aberto no visualizador padrão para impressão. Ele contém paciente, usuário, medicamentos e campo para assinatura do funcionário que administrará.")
+        messagebox.showinfo("Relatório gerado", "O relatório de dispensação foi aberto no visualizador padrão.")
     except Exception as erro:
-        messagebox.showerror("Erro", f"Não foi possível gerar o relatório da dispensação.\n{erro}")
+        messagebox.showerror("Erro", f"Não foi possível gerar o relatório.\n{erro}")
+
+
+def _gerar_recibo_hu(root, nusp, prescricao):
+    try:
+        from receipt import ReciboHU
+    except ImportError:
+        messagebox.showwarning(
+            "Recibo institucional indisponível",
+            "O pacote fpdf2 não está instalado neste ambiente.\n\n"
+            "Instale com: pip install fpdf2\n"
+            "Enquanto isso, use o modelo padrão do Golgi.",
+        )
+        return
+
+    items = get_prescription_items(prescricao["id"])
+    dados = {
+        "num_baixa": str(prescricao["id"]),
+        "solicitante": prescricao.get("doctor") or "Não informado",
+        "operador": nusp,
+        "tipo_baixa": prescricao.get("sector") or "Dispensação",
+        "itens": [
+            {
+                "sgm": str(it.get("id") or ""),
+                "item": f"{it.get('name')} {it.get('concentration') or ''}".strip(),
+                "paciente": prescricao.get("patient_name") or "",
+                "unidade": prescricao.get("sector") or "",
+                "produto": it.get("pharmaceutical_form") or "",
+                "um": it.get("route") or "",
+                "qtd": str(it.get("quantity") or 1),
+            }
+            for it in items
+        ],
+    }
+
+    try:
+        recibo = ReciboHU(dados)
+        filepath = os.path.join(
+            tempfile.gettempdir(),
+            f"golgi_recibo_hu_{prescricao['id']}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf",
+        )
+        recibo.gerar_pdf(caminho=filepath)
+        _open_file_for_printing(filepath)
+        messagebox.showinfo("Recibo gerado", "O recibo institucional do HU foi aberto no visualizador padrão.")
+    except Exception as erro:
+        messagebox.showerror("Erro", f"Não foi possível gerar o recibo HU.\n{erro}")
 
 
 def mostrar_estorno(root, nusp, prescricao):
@@ -1725,6 +1930,17 @@ def dispensar_itens_lote(root, nusp, prescricao, items):
     if not items:
         messagebox.showwarning("Nenhum item", "Selecione ao menos um item pendente para dispensar.")
         return
+
+    ok, erros, enviados = _enviar_coordenadas_lote(items)
+    if not ok:
+        erro_txt = "\n".join(erros[:6])
+        continuar = messagebox.askyesno(
+            "Falha ao enviar ao robô",
+            f"Não foi possível enviar as coordenadas à ESP32:\n\n{erro_txt}\n\n"
+            "Deseja continuar mesmo assim (apenas baixa no banco, sem movimentar o robô)?",
+        )
+        if not continuar:
+            return
     wrapper = frame_base(root, "Bipagem consolidada da dispensação", nusp)
     info_banner(wrapper, "Bipe todos os medicamentos listados. A baixa só será registrada ao clicar em Confirmar baixa.").pack(fill="x", pady=(0, 10))
     tk.Label(wrapper, text=f"Matrícula: {prescricao.get('patient_record') or '-'} | Clínica: {prescricao.get('sector') or '-'} | Turno: {shift_label(prescricao.get('shift'))}", font=("Arial", 12, "bold")).pack(anchor="w", pady=6)
@@ -1769,15 +1985,29 @@ def dispensar_itens_lote(root, nusp, prescricao, items):
         return errors
 
     def confirmar():
-        errors=validar_codigos()
+        errors = validar_codigos()
         if errors:
             status_var.set("Não foi possível confirmar. Verifique na máquina e use 'Dispensar novamente'.\n" + "\n".join(errors[:8]))
             return
+
+        envio_errors = []
+        for item, e in entries:
+            label = item.get("position_label")
+            if not label:
+                envio_errors.append(f"{item.get('name')}: medicamento sem posição cadastrada")
+                continue
+            ok, motivo = _enviar_coordenadas(label)
+            if not ok:
+                envio_errors.append(f"{item.get('name')} ({label}): {motivo}")
+        if envio_errors:
+            status_var.set("Não foi possível enviar as coordenadas ao robô:\n" + "\n".join(envio_errors[:6]))
+            return
+
         try:
-            for item,e in entries:
+            for item, e in entries:
                 save_dispensation(nusp, prescricao["id"], item["id"], e.get().strip())
             messagebox.showinfo("Baixa registrada", f"{len(entries)} unidade(s) dispensada(s) com rastreabilidade.")
-            mostrar_dispensacao(root, nusp, get_prescriptions(status=None)[0] if False else prescricao)
+            mostrar_dispensacao(root, nusp, prescricao)
         except Exception as erro:
             status_var.set(f"Erro ao salvar: {erro}\nVerifique o equipamento e clique em Dispensar novamente.")
 
