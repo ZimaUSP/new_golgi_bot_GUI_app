@@ -38,7 +38,7 @@ from database import create_tables, seed_demo_data, migrate_legacy_port, populat
 create_tables()
 seed_demo_data()
 migrate_legacy_port()
-populate_default_coordinates(10.0)
+populate_default_coordinates(100.0)
 print("Banco inicializado.")
 EOF
 

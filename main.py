@@ -312,7 +312,7 @@ def _enviar_coordenadas_lote(items):
     enviados = []
     for label, nome, x, z, num, total in envios:
         try:
-            payload = f"coord:{x:.1f},{z:.1f}"
+            payload = f"coord:{x:.1f},{z:.1f}\n"
             comm.send_message(payload.encode("utf-8"))
             enviados.append(f"{nome} — unidade {num}/{total} ({label}) → {payload}")
         except Exception as e:
@@ -329,7 +329,7 @@ def mostrar_calibracao(root, nusp):
     rows = list_coordinates()
     if not rows:
         tk.Label(wrapper, text="Nenhuma coordenada cadastrada ainda. Cadastre medicamentos para popular posições.").pack(anchor="w", pady=8)
-        add_fixed_footer(wrapper, [("Repopular com default (10 cm)", lambda: (populate_default_coordinates(10.0), mostrar_calibracao(root, nusp))), ("Voltar ao menu", lambda: menu_tipo(root, nusp))])
+        add_fixed_footer(wrapper, [("Repopular com default (100 cm)", lambda: (populate_default_coordinates(100.0), mostrar_calibracao(root, nusp))), ("Voltar ao menu", lambda: menu_tipo(root, nusp))])
         return
 
     cols = ("label", "x", "z", "upd")
@@ -358,7 +358,7 @@ def mostrar_calibracao(root, nusp):
             messagebox.showerror("Erro", str(erro))
 
     tk.Button(form, text="Salvar/atualizar", command=salvar).grid(row=0, column=6, padx=8)
-    add_fixed_footer(wrapper, [("Repopular default (10 cm)", lambda: (populate_default_coordinates(10.0), mostrar_calibracao(root, nusp))), ("Voltar ao menu", lambda: menu_tipo(root, nusp))])
+    add_fixed_footer(wrapper, [("Repopular default (10 cm)", lambda: (populate_default_coordinates(100.0), mostrar_calibracao(root, nusp))), ("Voltar ao menu", lambda: menu_tipo(root, nusp))])
 
 def mostrar_login(root):
     limpar_tela(root)

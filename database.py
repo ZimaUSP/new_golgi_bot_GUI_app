@@ -335,7 +335,7 @@ def list_coordinates():
     return rows
 
 
-def populate_default_coordinates(spacing_cm=10.0):
+def populate_default_coordinates(spacing_cm=100.0):
     """Popula position_coordinates para todo position_label em uso.
 
     Heurística provisória até haver medição real do braço:
@@ -347,7 +347,7 @@ def populate_default_coordinates(spacing_cm=10.0):
     cursor = conn.cursor()
     cursor.execute("""
         SELECT DISTINCT position_label FROM medicines
-        WHERE active = 1 AND position_label IS NOT NULL AND position_label <> 'Nao definida'
+        WHERE active = 1 AND position_label IS NOT NULL
     """)
     labels = [r["position_label"] for r in cursor.fetchall()]
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -357,8 +357,14 @@ def populate_default_coordinates(spacing_cm=10.0):
             x = col * float(spacing_cm)
             z = row * float(spacing_cm)
             cursor.execute("""
-                INSERT OR IGNORE INTO position_coordinates (position_label, x, z, updated_at)
+                INSERT INTO position_coordinates
+                    (position_label, x, z, updated_at)
                 VALUES (?, ?, ?, ?)
+                ON CONFLICT(position_label)
+                DO UPDATE SET
+                    x = excluded.x,
+                    z = excluded.z,
+                    updated_at = excluded.updated_at
             """, (label, x, z, now))
         except Exception:
             pass

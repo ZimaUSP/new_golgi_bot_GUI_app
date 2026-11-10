@@ -35,7 +35,7 @@ class ArduinoCommunication:
             self.ser.flush()
 
             # Lê até encontrar STAND-BY; ignora qualquer outra linha (logs de boot, ecos, etc.)
-            deadline = time.time() + 15.0  # timeout total de 15 s por comando
+            deadline = time.time() + 100.0  # timeout total de 15 s por comando
             while time.time() < deadline:
                 linha = self.ser.readline().decode(errors="ignore").strip()
                 if not linha:
