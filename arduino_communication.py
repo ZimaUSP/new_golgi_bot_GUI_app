@@ -23,7 +23,7 @@ class ArduinoCommunication:
 
     def send_message(self, message):
         """
-        Envia bytes e espera o 'STAND-BY' da ESP32.
+        Envia bytes e espera o 'COLLECTED' da ESP32.
 
         message: bytes (ex.: b"coord:20.0,10.0\n")
         Retorna a última linha recebida da ESP (str) ou None em erro.
@@ -34,16 +34,16 @@ class ArduinoCommunication:
             self.ser.write(message)
             self.ser.flush()
 
-            # Lê até encontrar STAND-BY; ignora qualquer outra linha (logs de boot, ecos, etc.)
+            # Lê até encontrar COLLECTED; ignora qualquer outra linha (logs de boot, ecos, etc.)
             deadline = time.time() + 100.0  # timeout total de 15 s por comando
             while time.time() < deadline:
                 linha = self.ser.readline().decode(errors="ignore").strip()
                 if not linha:
                     continue
                 print(f"[ESP] {linha}")
-                if linha == "STAND-BY":
+                if linha == "COLLECTED":
                     return linha
-            print("[ESP] timeout esperando STAND-BY")
+            print("[ESP] timeout esperando COLLECTED")
             return None
         except Exception as e:
             print(f"[ESP] Erro ao enviar: {e}")
