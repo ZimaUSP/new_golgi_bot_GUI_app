@@ -1,0 +1,308 @@
+from datetime import datetime
+import tkinter as tk
+from tkinter import filedialog, messagebox, ttk
+
+from golgibot.dados.usuarios import has_full_access
+from golgibot.dados.demonstracao import prepare_usability_test_data
+from golgibot.dados.usabilidade import list_usability_test_results, save_usability_test_result
+from golgibot.exportacao import export_usability_test_results_csv, export_usability_test_results_pdf
+from golgibot.ui.componentes import frame_base
+from golgibot.ui.tema import COLORS, info_banner, make_card
+
+
+def mostrar_dados_teste_preparados(resumo):
+    janela = tk.Toplevel()
+    janela.title("Dados preparados para teste de usabilidade")
+    janela.geometry("980x720")
+    janela.configure(bg=COLORS["bg"])
+
+    tk.Label(janela, text="Dados fictícios preparados para o teste", font=("Arial", 18, "bold"),
+             bg=COLORS["bg"], fg=COLORS["text"]).pack(anchor="w", padx=18, pady=(14, 4))
+    tk.Label(janela, text="Use esta tela como cola da pesquisadora durante a sessão. Não é parte do fluxo operacional do GolgiBot.",
+             bg=COLORS["bg"], fg=COLORS["muted"], wraplength=900, justify="left").pack(anchor="w", padx=18, pady=(0, 10))
+
+    txt = tk.Text(janela, wrap="word", font=("Consolas", 10), height=32)
+    txt.pack(fill="both", expand=True, padx=18, pady=8)
+
+    lines = []
+    lines.append("RESUMO DA BASE CRIADA")
+    lines.append("-" * 70)
+    lines.append(f"Medicamentos cadastrados: {resumo.get('medicines')}")
+    lines.append(f"Unidades de estoque: {resumo.get('stock_units')}")
+    lines.append(f"Prescrições no banco: {resumo.get('prescriptions')}")
+    lines.append(f"Itens de prescrição: {resumo.get('items')}")
+    lines.append(f"Prefixo de rodada: {resumo.get('barcodes_prefix')}")
+    lines.append("")
+    lines.append("DADOS ESTÁVEIS PARA AS TAREFAS DO FORMULÁRIO")
+    lines.append("-" * 70)
+    for task in resumo.get("task_data", []):
+        lines.append(f"{task.get('tarefa')}: {task.get('descricao')}")
+        for item in task.get("dados", []):
+            lines.append(f"  - {item}")
+        lines.append("")
+    lines.append("AMOSTRA DE CÓDIGOS DE BARRAS CRIADOS")
+    lines.append("-" * 70)
+    for code in resumo.get("barcodes", [])[:40]:
+        lines.append(f"- {code}")
+    txt.insert("1.0", "\n".join(lines))
+    txt.configure(state="disabled")
+
+    btns = tk.Frame(janela, bg=COLORS["bg"])
+    btns.pack(fill="x", padx=18, pady=(4, 12))
+    tk.Button(btns, text="Fechar", width=18, command=janela.destroy).pack(side="left")
+
+
+def mostrar_modo_teste(root, nusp):
+    from golgibot.ui.usuarios import menu_tipo
+
+    wrapper = frame_base(root, "Modo teste de usabilidade", nusp)
+    info_banner(
+        wrapper,
+        "Use esta tela como apoio do observador. O participante deve executar as tarefas no app principal; aqui você prepara os dados e registra tempo, erros, ajuda e percepção da interface.",
+    ).pack(fill="x", pady=(0, 12))
+
+    tarefas = [
+        {
+            "code": "T1",
+            "title": "Encontrar prescrições do ciclo de 24h",
+            "script": "Peça ao usuário para entrar no GolgiBot, abrir Prescrições / dispensação e encontrar as prescrições do ciclo diário. Observe se ele entende os botões Manhã, Tarde, Noite e Todos.",
+            "dados": "Use as prescrições de teste criadas pelo botão Preparar dados de teste.",
+        },
+        {
+            "code": "T2",
+            "title": "Dispensar prescrição da manhã com mais de uma unidade",
+            "script": "Peça ao usuário para abrir Dispensar manhã e dispensar a prescrição do Paciente Teste Manhã. Deve haver pelo menos um medicamento com quantidade 2, gerando dois campos de código de barras.",
+            "dados": "Códigos de barras de teste começam com TEST-. Use códigos do medicamento correspondente exibidos após preparar os dados.",
+        },
+        {
+            "code": "T3",
+            "title": "Identificar erro de código de barras",
+            "script": "Peça ao usuário para tentar usar um código de barras de outro medicamento ou um código inexistente. Verifique se a mensagem é clara e se o usuário sabe corrigir.",
+            "dados": "Exemplo de código inexistente: CODIGO-ERRADO-001.",
+        },
+        {
+            "code": "T4",
+            "title": "Consultar estoque visual",
+            "script": "Peça ao usuário para abrir Consultar estoque, interpretar a matriz, identificar quantidade em uma posição e clicar no quadrado para ver os detalhes.",
+            "dados": "Verifique se ele entende as cores, quantidades e posição física sem explicação longa.",
+        },
+        {
+            "code": "T5",
+            "title": "Repor uma unidade no estoque",
+            "script": "Peça ao usuário para repor uma unidade em um medicamento já cadastrado, preenchendo código de barras e validade futura. Depois peça para tentar uma validade vencida.",
+            "dados": "Código sugerido: TESTE-REPOSICAO-[iniciais do participante]. Validade futura: 31/12/2027. Validade vencida para teste: 01/01/2020.",
+        },
+        {
+            "code": "T6",
+            "title": "Estornar medicamento dispensado",
+            "script": "Após uma dispensação, peça ao usuário para estornar uma unidade e, se quiser, registrar uma observação. Observe se ele entende que a unidade volta ao estoque.",
+            "dados": "Observação sugerida: Prescrição cancelada durante o turno.",
+        },
+        {
+            "code": "T7",
+            "title": "Gerar relatório PDF",
+            "script": "Peça ao usuário para abrir Relatórios e rastreabilidade, aplicar um filtro por paciente ou usuário e gerar o PDF. Para operacional, confirme que só aparece PDF.",
+            "dados": "Filtro sugerido: Paciente Teste. O farmacêutico pode filtrar por todos os usuários; o operacional deve ver apenas seus próprios eventos.",
+        },
+        {
+            "code": "T8",
+            "title": "Imprimir relatório de dispensação",
+            "script": "Na tela de uma prescrição, peça para gerar o relatório impresso da dispensação com local de assinatura do funcionário que administrará os medicamentos.",
+            "dados": "Verifique se paciente, usuário, medicamento e campo de assinatura estão claros.",
+        },
+    ]
+
+    top = make_card(wrapper)
+    top.pack(fill="x", pady=(0, 12))
+    tk.Label(top, text="Preparação dos dados", font=("Arial", 16, "bold"), fg=COLORS["text"], bg=COLORS["surface"]).pack(anchor="w")
+    tk.Label(top, text="Como o app de prescrição não será testado com a farmácia, este botão cria prescrições e códigos de barras fictícios diretamente no banco local.", fg=COLORS["muted"], bg=COLORS["surface"], wraplength=1100, justify="left").pack(anchor="w", pady=(4, 8))
+    dados_var = tk.StringVar(value="Dados de teste ainda não preparados nesta sessão.")
+
+    def preparar_dados():
+        try:
+            res = prepare_usability_test_data(observer_nusp=nusp)
+            codigos = ", ".join(res.get("barcodes", [])[:10])
+            if len(res.get("barcodes", [])) > 10:
+                codigos += " ..."
+            dados_var.set(
+                f"Dados criados. Prefixo: {res['barcodes_prefix']} | Prescrições IDs: {res['prescriptions']} | Códigos: {codigos}"
+            )
+            messagebox.showinfo("Dados preparados", "Prescrições e códigos de barras de teste foram criados. Abra Prescrições / dispensação para executar as tarefas.")
+        except Exception as erro:
+            messagebox.showerror("Erro", f"Não foi possível preparar dados de teste.\n{erro}")
+
+    tk.Button(top, text="Preparar dados de teste", command=preparar_dados).pack(anchor="w", pady=(2, 8))
+    tk.Label(top, textvariable=dados_var, fg=COLORS["muted"], bg=COLORS["surface"], wraplength=1150, justify="left").pack(anchor="w")
+
+    painel = tk.Frame(wrapper, bg=COLORS["bg"])
+    painel.pack(fill="both", expand=True)
+
+    esquerda = make_card(painel)
+    esquerda.pack(side="left", fill="both", expand=True, padx=(0, 8), pady=4)
+    direita = make_card(painel)
+    direita.pack(side="left", fill="both", expand=True, padx=(8, 0), pady=4)
+
+    tk.Label(esquerda, text="Roteiro de tarefas", font=("Arial", 16, "bold"), fg=COLORS["text"], bg=COLORS["surface"]).pack(anchor="w", pady=(0, 6))
+    lista = tk.Listbox(esquerda, height=10, width=58)
+    lista.pack(fill="x", pady=(0, 8))
+    for t in tarefas:
+        lista.insert(tk.END, f"{t['code']} - {t['title']}")
+    tarefa_texto = tk.Text(esquerda, height=11, width=70, wrap="word")
+    tarefa_texto.pack(fill="both", expand=True)
+
+    def mostrar_tarefa(event=None):
+        idxs = lista.curselection()
+        if not idxs:
+            return
+        t = tarefas[idxs[0]]
+        tarefa_texto.delete("1.0", tk.END)
+        tarefa_texto.insert(tk.END, f"{t['code']} - {t['title']}\n\nO que pedir ao usuário:\n{t['script']}\n\nDados para o teste:\n{t['dados']}\n\nDurante a tarefa, não ensine o caminho imediatamente. Observe onde a pessoa procura, onde hesita e se as mensagens ajudam a corrigir erros.")
+
+    lista.bind("<<ListboxSelect>>", mostrar_tarefa)
+    lista.selection_set(0)
+    mostrar_tarefa()
+
+    tk.Label(direita, text="Registro da tarefa", font=("Arial", 16, "bold"), fg=COLORS["text"], bg=COLORS["surface"]).grid(row=0, column=0, columnspan=4, sticky="w", pady=(0, 8))
+
+    tk.Label(direita, text="Código do participante:", bg=COLORS["surface"]).grid(row=1, column=0, sticky="w", pady=3)
+    participante_entry = tk.Entry(direita, width=18)
+    participante_entry.insert(0, "P01")
+    participante_entry.grid(row=1, column=1, sticky="w", pady=3)
+
+    tk.Label(direita, text="Perfil:", bg=COLORS["surface"]).grid(row=1, column=2, sticky="w", padx=(16, 4), pady=3)
+    perfil_combo = ttk.Combobox(direita, values=["Farmacêutico", "Operacional", "Outro"], state="readonly", width=18)
+    perfil_combo.current(1)
+    perfil_combo.grid(row=1, column=3, sticky="w", pady=3)
+
+    status_var = tk.StringVar(value="Nenhuma tarefa em andamento.")
+    tk.Label(direita, textvariable=status_var, fg=COLORS["primary"], bg=COLORS["surface"], wraplength=600, justify="left").grid(row=2, column=0, columnspan=4, sticky="w", pady=(8, 8))
+
+    task_state = {"start": None, "clicks": 0, "active": False}
+
+    def contar_clique(event=None):
+        if task_state.get("active"):
+            task_state["clicks"] += 1
+
+    def iniciar_tarefa():
+        if not lista.curselection():
+            messagebox.showwarning("Selecione uma tarefa", "Selecione uma tarefa antes de iniciar.")
+            return
+        if not participante_entry.get().strip():
+            messagebox.showwarning("Participante", "Informe um código anônimo para o participante, por exemplo P01.")
+            return
+        task_state["start"] = datetime.now()
+        task_state["clicks"] = 0
+        task_state["active"] = True
+        root.bind_all("<Button-1>", contar_clique, add="+")
+        status_var.set(f"Tarefa iniciada às {task_state['start'].strftime('%H:%M:%S')}. Peça ao usuário para executar no app e registre o resultado ao final.")
+
+    def finalizar_tarefa():
+        if not task_state.get("start"):
+            messagebox.showwarning("Tarefa", "Inicie uma tarefa antes de salvar.")
+            return
+        idx = lista.curselection()[0]
+        t = tarefas[idx]
+        end = datetime.now()
+        dur = round((end - task_state["start"]).total_seconds(), 1)
+        try:
+            save_usability_test_result(
+                participant_code=participante_entry.get().strip(),
+                participant_profile=perfil_combo.get(),
+                task_code=t["code"],
+                task_title=t["title"],
+                start_time=task_state["start"].strftime("%Y-%m-%d %H:%M:%S"),
+                end_time=end.strftime("%Y-%m-%d %H:%M:%S"),
+                duration_seconds=dur,
+                outcome=resultado_combo.get(),
+                help_count=int(ajuda_spin.get()),
+                error_count=int(erros_spin.get()),
+                click_count=int(task_state.get("clicks", 0)),
+                ease_score=int(facilidade_spin.get()),
+                safety_score=int(seguranca_spin.get()),
+                visual_comfort_score=int(conforto_spin.get()),
+                confidence_score=int(confianca_spin.get()),
+                notes=notas_text.get("1.0", tk.END).strip(),
+                observer_nusp=nusp,
+            )
+            status_var.set(f"Resultado salvo: {t['code']} | duração {dur}s | cliques {task_state.get('clicks',0)}.")
+            task_state["active"] = False
+            task_state["start"] = None
+            notas_text.delete("1.0", tk.END)
+            carregar_resultados()
+        except Exception as erro:
+            messagebox.showerror("Erro", f"Não foi possível salvar o resultado.\n{erro}")
+
+    controls = tk.Frame(direita, bg=COLORS["surface"])
+    controls.grid(row=3, column=0, columnspan=4, sticky="w", pady=(0, 8))
+    tk.Button(controls, text="Iniciar tarefa", command=iniciar_tarefa).pack(side="left", padx=(0, 8))
+    tk.Button(controls, text="Salvar resultado da tarefa", command=finalizar_tarefa).pack(side="left", padx=8)
+
+    tk.Label(direita, text="Resultado:", bg=COLORS["surface"]).grid(row=4, column=0, sticky="w", pady=3)
+    resultado_combo = ttk.Combobox(direita, values=["Concluiu sem ajuda", "Concluiu com ajuda", "Não concluiu", "Erro crítico / risco"], state="readonly", width=22)
+    resultado_combo.current(0)
+    resultado_combo.grid(row=4, column=1, sticky="w", pady=3)
+
+    tk.Label(direita, text="Pedidos de ajuda:", bg=COLORS["surface"]).grid(row=4, column=2, sticky="w", padx=(16, 4), pady=3)
+    ajuda_spin = tk.Spinbox(direita, from_=0, to=20, width=5)
+    ajuda_spin.grid(row=4, column=3, sticky="w", pady=3)
+
+    tk.Label(direita, text="Erros/hesitações:", bg=COLORS["surface"]).grid(row=5, column=0, sticky="w", pady=3)
+    erros_spin = tk.Spinbox(direita, from_=0, to=20, width=5)
+    erros_spin.grid(row=5, column=1, sticky="w", pady=3)
+
+    def spin(row, col, label):
+        tk.Label(direita, text=label, bg=COLORS["surface"]).grid(row=row, column=col, sticky="w", padx=(0 if col==0 else 16, 4), pady=3)
+        sp = tk.Spinbox(direita, from_=1, to=5, width=5)
+        sp.delete(0, tk.END); sp.insert(0, "4")
+        sp.grid(row=row, column=col+1, sticky="w", pady=3)
+        return sp
+
+    facilidade_spin = spin(6, 0, "Facilidade (1-5):")
+    seguranca_spin = spin(6, 2, "Segurança percebida (1-5):")
+    conforto_spin = spin(7, 0, "Conforto visual (1-5):")
+    confianca_spin = spin(7, 2, "Confiança para uso (1-5):")
+
+    tk.Label(direita, text="Notas do observador / falas do usuário:", bg=COLORS["surface"]).grid(row=8, column=0, columnspan=4, sticky="w", pady=(8, 3))
+    notas_text = tk.Text(direita, height=6, width=70, wrap="word")
+    notas_text.grid(row=9, column=0, columnspan=4, sticky="ew", pady=(0, 8))
+
+    tk.Label(direita, text="Perguntas rápidas ao final de cada tarefa: O que você esperava que acontecesse? A mensagem estava clara? A letra/cor cansou? Você se sentiria seguro fazendo isso em plantão?", bg=COLORS["surface"], fg=COLORS["muted"], wraplength=650, justify="left").grid(row=10, column=0, columnspan=4, sticky="w")
+
+    resultados_frame = make_card(wrapper)
+    resultados_frame.pack(fill="both", expand=True, pady=(12, 6))
+    tk.Label(resultados_frame, text="Resultados já registrados", font=("Arial", 16, "bold"), fg=COLORS["text"], bg=COLORS["surface"]).pack(anchor="w", pady=(0, 6))
+    cols = ("part", "perfil", "tarefa", "dur", "res", "ajuda", "erros", "cliques", "fac", "seg", "conf")
+    tree = ttk.Treeview(resultados_frame, columns=cols, show="headings", height=8)
+    for col, head, width in [
+        ("part", "Participante", 110), ("perfil", "Perfil", 120), ("tarefa", "Tarefa", 80), ("dur", "Duração", 90),
+        ("res", "Resultado", 160), ("ajuda", "Ajuda", 70), ("erros", "Erros", 70), ("cliques", "Cliques", 70),
+        ("fac", "Facil.", 70), ("seg", "Seg.", 70), ("conf", "Conf.", 70),
+    ]:
+        tree.heading(col, text=head); tree.column(col, width=width)
+    tree.pack(fill="both", expand=True)
+
+    def carregar_resultados():
+        for iid in tree.get_children():
+            tree.delete(iid)
+        for r in list_usability_test_results()[:30]:
+            tree.insert("", "end", values=(r.get("participant_code"), r.get("participant_profile"), r.get("task_code"), r.get("duration_seconds"), r.get("outcome"), r.get("help_count"), r.get("error_count"), r.get("click_count"), r.get("ease_score"), r.get("safety_score"), r.get("confidence_score")))
+
+    export_frame = tk.Frame(resultados_frame, bg=COLORS["surface"])
+    export_frame.pack(anchor="w", pady=8)
+
+    def exportar_resultado(tipo):
+        try:
+            ext = ".pdf" if tipo == "pdf" else ".csv"
+            filepath = filedialog.asksaveasfilename(defaultextension=ext, filetypes=[(tipo.upper(), f"*{ext}")])
+            if not filepath:
+                return
+            saved = export_usability_test_results_pdf(filepath) if tipo == "pdf" else export_usability_test_results_csv(filepath)
+            messagebox.showinfo("Exportado", f"Resultados salvos em:\n{saved}")
+        except Exception as erro:
+            messagebox.showerror("Erro", f"Não foi possível exportar.\n{erro}")
+
+    tk.Button(export_frame, text="Exportar resultados em PDF", command=lambda: exportar_resultado("pdf")).pack(side="left", padx=(0, 8))
+    if has_full_access(nusp):
+        tk.Button(export_frame, text="Exportar resultados em CSV", command=lambda: exportar_resultado("csv")).pack(side="left", padx=8)
+    tk.Button(export_frame, text="Voltar ao menu", command=lambda: menu_tipo(root, nusp)).pack(side="left", padx=8)
+    carregar_resultados()
