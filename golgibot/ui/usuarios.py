@@ -3,7 +3,7 @@ from tkinter import ttk, messagebox
 
 from golgibot.dados.demonstracao import prepare_usability_test_data
 from golgibot.dados.usuarios import add_user, check_user, has_full_access
-from golgibot.ui.componentes import frame_base, limpar_tela
+from golgibot.ui.componentes import add_fixed_footer, frame_base, limpar_tela, scrollable_content
 from golgibot.ui.tema import COLORS, info_banner, make_card
 
 
@@ -17,7 +17,8 @@ def menu_tipo(root, nusp):
 def _menu_common(root, nusp, titulo, botoes):
     wrapper = frame_base(root, titulo, nusp)
     perfil = "Farmacêutico / acesso total" if has_full_access(nusp) else "Operacional"
-    info_banner(wrapper, f"Perfil ativo: {perfil}. Escolha uma tarefa principal para continuar.").pack(fill="x", anchor="w", pady=(0, 14))
+    banner = info_banner(wrapper, f"Perfil ativo: {perfil}. Escolha uma tarefa principal para continuar.")
+    banner.pack(fill="x", pady=(0, 8))
 
     grid = tk.Frame(wrapper, bg=COLORS["bg"])
     grid.pack(anchor="w", fill="x")
@@ -39,16 +40,34 @@ def _menu_common(root, nusp, titulo, botoes):
         "Meus relatórios e rastreabilidade": ("#E8E2F3", "#5B4B8A"),
         "Gerenciamento de usuários": ("#FFF3CD", "#8A5A00"),
     }
-    for i, (texto, comando) in enumerate(botoes):
+    cards = []
+    for texto, comando in botoes:
         bg_soft, fg_main = task_colors.get(texto, (COLORS["surface"], COLORS["text"]))
-        card = tk.Frame(grid, bg=bg_soft, padx=18, pady=15, highlightbackground=COLORS["border"], highlightthickness=1)
-        card.grid(row=i//2, column=i%2, sticky="nsew", padx=8, pady=8)
-        tk.Label(card, text=texto, font=("Arial", 16, "bold"), fg=fg_main, bg=bg_soft).pack(anchor="w")
-        tk.Label(card, text=descricoes.get(texto, ""), fg=COLORS["text"], bg=bg_soft, wraplength=440, justify="left").pack(anchor="w", pady=(4, 10))
-        tk.Button(card, text=f"Abrir {texto}", width=34, command=comando).pack(anchor="w")
-    grid.columnconfigure(0, weight=1)
-    grid.columnconfigure(1, weight=1)
-    tk.Button(wrapper, text="Sair", width=20, command=lambda: mostrar_login(root)).pack(anchor="w", pady=(18, 4))
+        card = tk.Frame(grid, bg=bg_soft, padx=12, pady=8, highlightbackground=COLORS["border"], highlightthickness=1)
+        button = tk.Button(card, text=texto, fg=fg_main, bg=bg_soft, activebackground=COLORS["surface_2"],
+                           anchor="w", justify="left", command=comando)
+        button.pack(fill="x")
+        description = descricoes.get(texto)
+        if description:
+            tk.Label(card, text=description, fg=COLORS["text"], bg=bg_soft, justify="left", anchor="w").pack(
+                fill="x", padx=14, pady=(0, 4)
+            )
+        cards.append(card)
+
+    def resize_menu(event):
+        columns = 2 if event.width >= 680 else 1
+        card_text_width = max(1, event.width // columns - 66)
+        banner.configure(wraplength=max(1, event.width - 24))
+        grid.columnconfigure(0, weight=1, uniform="menu")
+        grid.columnconfigure(1, weight=1 if columns == 2 else 0, uniform="menu" if columns == 2 else "")
+        for index, card in enumerate(cards):
+            row, column = divmod(index, columns)
+            card.grid(row=row, column=column, sticky="nsew", padx=4, pady=4)
+            for widget in card.winfo_children():
+                widget.configure(wraplength=card_text_width)
+
+    grid.bind("<Configure>", resize_menu)
+    add_fixed_footer(wrapper, [("Sair", lambda: mostrar_login(root))])
 
 
 def menu_farmaceutico(root, nusp):
@@ -130,10 +149,11 @@ def mostrar_login(root):
     limpar_tela(root)
     outer = tk.Frame(root, bg=COLORS["bg"])
     outer.pack(fill="both", expand=True)
-    container = make_card(outer, padx=34, pady=30)
-    container.place(relx=0.5, rely=0.5, anchor="center")
+    content = scrollable_content(outer)
+    container = make_card(content, padx=18, pady=18)
+    container.pack()
     tk.Label(container, text="GolgiBot", font=("Arial", 32, "bold"), fg=COLORS["primary"], bg=COLORS["surface"]).pack(pady=(0, 6))
-    tk.Label(container, text="Protótipo de apoio à dispensação de medicamentos", fg=COLORS["muted"], bg=COLORS["surface"], font=("Arial", 14)).pack(pady=(0, 20))
+    tk.Label(container, text="Protótipo de apoio à dispensação de medicamentos", fg=COLORS["muted"], bg=COLORS["surface"], font=("Arial", 14), wraplength=360).pack(pady=(0, 20))
     tk.Label(container, text="NUSP", bg=COLORS["surface"], fg=COLORS["text"], font=("Arial", 13, "bold")).pack(anchor="w")
     entrada_usuario = tk.Entry(container, width=34)
     entrada_usuario.pack(pady=(4, 12), ipady=5)
