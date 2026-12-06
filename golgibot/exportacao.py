@@ -6,10 +6,11 @@ from golgibot.dados.dispensacoes import list_active_dispensations_for_prescripti
 from golgibot.dados.eventos import get_events
 from golgibot.dados.prescricoes import get_prescription_by_id, get_prescription_items, shift_label
 from golgibot.dados.usabilidade import list_usability_test_results
-from golgibot.recibo_hu import ReciboHU
 
 
 def export_hu_receipt_pdf(filepath, prescription_id):
+    from golgibot.recibo_hu import ReciboHU
+
     prescricao = get_prescription_by_id(prescription_id)
     if not prescricao:
         raise ValueError("Prescrição não encontrada.")

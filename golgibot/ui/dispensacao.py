@@ -3,6 +3,8 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 from datetime import datetime, timedelta
 
+import customtkinter as ctk
+
 from golgibot.dados.dispensacoes import (
     get_item_dispensed_count,
     list_active_dispensations_for_prescription,
@@ -14,13 +16,15 @@ from golgibot.dados.prescricoes import get_prescription_items, get_prescriptions
 from golgibot.exportacao import export_dispensation_report_pdf, export_hu_receipt_pdf
 from golgibot.comunicacao.serial import _enviar_coordenadas_lote
 from golgibot.ui.componentes import (
+    action_button, form_entry, light_button, light_entry,
     _trace_auto_filter,
-    add_fixed_footer,
-    frame_base,
+    add_fixed_footer, layout_buttons,
+    frame_base, track_changes, page_transition,
+    session_page,
 )
 from golgibot.ui.documentos import processar_pdf
 from golgibot.ui.relatorios import CLINIC_OPTIONS, STATUS_OPTIONS
-from golgibot.ui.tema import COLORS, info_banner, make_card
+from golgibot.ui.tema import COLORS, info_banner, make_card, plain_label
 
 
 def _prescricao_datetime(p):
@@ -62,21 +66,25 @@ def buscar_dispensacoes_pendentes(shift=None, proximas_24h=True):
     return rows
 
 
-def mostrar_prescricoes(root, nusp, filtro_turno=None):
+@session_page(section="prescriptions")
+def mostrar_prescricoes(root, nusp, full_access):
     from golgibot.ui.usuarios import menu_tipo
 
-    titulo = "Prescrições - 24h antes/depois" if not filtro_turno else f"Prescrições - {shift_label(filtro_turno)}"
-    wrapper = frame_base(root, titulo, nusp)
+    titulo = tk.StringVar(master=root)
+    wrapper, footer = frame_base(root, titulo, nusp, full_access=full_access)
     info_banner(wrapper, "Use os filtros para localizar prescrições por matrícula, clínica e status. Os filtros atualizam a lista automaticamente.").pack(fill="x", pady=(0, 10))
 
     turno_frame = tk.Frame(wrapper, bg=COLORS["bg"])
-    turno_frame.pack(anchor="w", pady=(0, 8))
-    for txt, sh in [("Manhã", "MANHA"), ("Tarde", "TARDE"), ("Noite", "NOITE"), ("Todos os turnos", None)]:
-        tk.Button(turno_frame, text=txt, height=2, width=18, command=lambda sh=sh: mostrar_prescricoes(root, nusp, sh)).pack(side="left", padx=4)
+    turno_frame.pack(fill="x", pady=(0, 8))
+    turnos = [("Manhã", "MANHA"), ("Tarde", "TARDE"), ("Noite", "NOITE"), ("Todos os turnos", None)]
+    layout_buttons(turno_frame, [
+        light_button(turno_frame, texto, lambda turno=turno: mostrar_prescricoes(root, nusp, turno))
+        for texto, turno in turnos
+    ])
 
     filtro_card = make_card(wrapper, padx=14, pady=12)
     filtro_card.pack(anchor="w", fill="x", pady=(0, 10))
-    tk.Label(filtro_card, text="Filtros automáticos", font=("Arial", 14, "bold"), bg=COLORS["surface"], fg=COLORS["text"]).grid(row=0, column=0, columnspan=8, sticky="w", pady=(0, 6))
+    plain_label(filtro_card, text="Filtros automáticos", font=('Arial', 14, 'bold'), fg=COLORS["text"]).grid(row=0, column=0, columnspan=8, sticky="w", pady=(0, 6))
 
     matricula_var = tk.StringVar()
     medico_var = tk.StringVar()
@@ -84,25 +92,29 @@ def mostrar_prescricoes(root, nusp, filtro_turno=None):
     status_var = tk.StringVar(value="Todos")
     ordenar_var = tk.StringVar(value="Turno")
 
-    tk.Label(filtro_card, text="Matrícula:", bg=COLORS["surface"]).grid(row=1, column=0, sticky="w", padx=(0, 4), pady=3)
-    tk.Entry(filtro_card, textvariable=matricula_var, width=22).grid(row=1, column=1, sticky="w", padx=(0, 12), pady=3)
-    tk.Label(filtro_card, text="Médico:", bg=COLORS["surface"]).grid(row=1, column=2, sticky="w", padx=(0, 4), pady=3)
-    tk.Entry(filtro_card, textvariable=medico_var, width=24).grid(row=1, column=3, sticky="w", padx=(0, 12), pady=3)
-    tk.Label(filtro_card, text="Clínica:", bg=COLORS["surface"]).grid(row=2, column=0, sticky="w", padx=(0, 4), pady=3)
-    clinica_combo = ttk.Combobox(filtro_card, textvariable=clinica_var, values=["Todas"] + CLINIC_OPTIONS, state="readonly", width=24)
-    clinica_combo.grid(row=2, column=1, sticky="w", padx=(0, 12), pady=3)
-    tk.Label(filtro_card, text="Status:", bg=COLORS["surface"]).grid(row=2, column=2, sticky="w", padx=(0, 4), pady=3)
-    status_combo = ttk.Combobox(filtro_card, textvariable=status_var, values=STATUS_OPTIONS, state="readonly", width=18)
-    status_combo.grid(row=2, column=3, sticky="w", padx=(0, 12), pady=3)
-    tk.Label(filtro_card, text="Ordenar por:", bg=COLORS["surface"]).grid(row=3, column=0, sticky="w", padx=(0, 4), pady=3)
-    ordenar_combo = ttk.Combobox(filtro_card, textvariable=ordenar_var, values=["Turno", "Matrícula", "Clínica", "Status"], state="readonly", width=18)
-    ordenar_combo.grid(row=3, column=1, sticky="w", padx=(0, 12), pady=3)
+    filtro_card.columnconfigure(1, weight=1)
+    fields = [
+        ("Matrícula", light_entry(filtro_card, textvariable=matricula_var, width=17)),
+        ("Médico", light_entry(filtro_card, textvariable=medico_var, width=17)),
+        ("Clínica", ttk.Combobox(filtro_card, textvariable=clinica_var, values=["Todas"] + CLINIC_OPTIONS,
+                                 state="readonly", width=14)),
+        ("Status", ttk.Combobox(filtro_card, textvariable=status_var, values=STATUS_OPTIONS,
+                                state="readonly", width=14)),
+        ("Ordenar por", ttk.Combobox(filtro_card, textvariable=ordenar_var,
+                                     values=["Turno", "Matrícula", "Clínica", "Status"],
+                                     state="readonly", width=14)),
+    ]
+    for row, (label, field) in enumerate(fields, start=1):
+        plain_label(filtro_card, text=label).grid(row=row, column=0, sticky="w", padx=(0, 8))
+        field.grid(row=row, column=1, sticky="ew", pady=3)
     total_var = tk.StringVar(value="")
-    tk.Label(filtro_card, textvariable=total_var, bg=COLORS["surface"], fg=COLORS["muted"]).grid(row=3, column=2, columnspan=3, sticky="w", padx=8)
+    plain_label(filtro_card, textvariable=total_var, fg=COLORS["muted"]).grid(
+        row=6, column=0, columnspan=2, sticky="w"
+    )
 
     list_frame = tk.Frame(wrapper, bg=COLORS["bg"])
     list_frame.pack(anchor="w", fill="both", expand=True)
-    base_rows = buscar_dispensacoes_pendentes(filtro_turno)
+    base_rows = []
 
     def render_lista():
         for child in list_frame.winfo_children():
@@ -110,41 +122,50 @@ def mostrar_prescricoes(root, nusp, filtro_turno=None):
         rows = _filtrar_ordenar_prescricoes_v17(base_rows, matricula_var.get(), medico_var.get(), clinica_var.get(), status_var.get(), ordenar_var.get())
         total_var.set(f"{len(rows)} prescrição(ões) encontrada(s)")
         if not rows:
-            tk.Label(list_frame, text="Nenhuma prescrição encontrada para os filtros atuais.", bg=COLORS["bg"]).pack(anchor="w")
+            plain_label(list_frame, text="Nenhuma prescrição encontrada para os filtros atuais.").pack(anchor="w")
             return
         for prescricao in rows:
             status = _get_prescription_status(prescricao)
             rec = " | contínua" if prescricao.get('recurrence_interval_hours') else ""
             texto = (
-                f"Matrícula: {prescricao.get('patient_record') or '-'} | Clínica: {prescricao.get('sector') or '-'} | "
-                f"Turno: {shift_label(prescricao.get('shift'))} | Status: {status}{rec}"
+                f"Matrícula: {prescricao.get('patient_record') or '-'}\nClínica: {prescricao.get('sector') or '-'} "
+                f"\nTurno: {shift_label(prescricao.get('shift'))} | Status: {status}{rec}"
             )
-            if status == "DISPENSADA":
-                bg = COLORS["success_soft"]
-            elif status == "PARCIAL":
-                bg = COLORS["warning_soft"]
-            else:
-                bg = COLORS["surface"]
-            tk.Button(list_frame, text=texto, justify="left", anchor="w", width=105, height=2, bg=bg,
-                      command=lambda p=prescricao: mostrar_dispensacao(root, nusp, p)).pack(anchor="w", pady=4)
+            style = {"DISPENSADA": "Dispensada.Prescription.TButton",
+                     "PARCIAL": "Parcial.Prescription.TButton"}.get(status, "Prescription.TButton")
+            light_button(
+                list_frame, text=texto, style=style,
+                command=lambda p=prescricao: mostrar_dispensacao(root, nusp, p),
+            ).pack(fill="x", pady=4)
 
     def limpar_filtros():
-        matricula_var.set(""); medico_var.set(""); clinica_var.set("Todas"); status_var.set("Todos"); ordenar_var.set("Turno"); render_lista()
-    tk.Button(filtro_card, text="Limpar filtros", command=limpar_filtros).grid(row=3, column=4, sticky="w", padx=6)
-    _trace_auto_filter([matricula_var, medico_var, clinica_var, status_var, ordenar_var], render_lista)
-    render_lista()
-    add_fixed_footer(wrapper, [("Voltar ao menu", lambda: menu_tipo(root, nusp))])
+        matricula_var.set("")
+        medico_var.set("")
+        clinica_var.set("Todas")
+        status_var.set("Todos")
+        ordenar_var.set("Turno")
+    light_button(filtro_card, text="Limpar filtros", command=limpar_filtros).grid(row=7, column=0, columnspan=2, sticky="w", pady=3)
+    render_agora = _trace_auto_filter(list_frame, [matricula_var, medico_var, clinica_var, status_var, ordenar_var], render_lista)
+
+    def atualizar_pagina(filtro_turno=None):
+        nonlocal base_rows
+        base_rows = buscar_dispensacoes_pendentes(filtro_turno)
+        titulo.set("Prescrições - 24h antes/depois" if not filtro_turno else f"Prescrições - {shift_label(filtro_turno)}")
+        limpar_filtros()
+        render_agora()
+
+    add_fixed_footer(footer, [("Voltar ao menu", lambda: menu_tipo(root, nusp))])
+    return atualizar_pagina
 
 
+@page_transition(section="prescriptions")
 def mostrar_dispensacao(root, nusp, prescricao):
     from golgibot.ui.usuarios import menu_tipo
 
-    wrapper = frame_base(root, "Dispensação - prescrição", nusp)
-    tk.Label(wrapper, text=(
-        f"Matrícula: {prescricao.get('patient_record') or '-'} | Paciente: {prescricao.get('patient_name') or '-'} | Clínica: {prescricao.get('sector') or '-'}\n"
-        f"Turno: {shift_label(prescricao.get('shift'))} | Status: {prescricao.get('status') or 'PENDENTE'}"
-    ), font=("Arial", 12, "bold"), justify="left").pack(anchor="w", pady=6)
-    tk.Label(wrapper, text="Selecione os itens que deseja dispensar ou use Dispensar todos.", fg=COLORS["muted"]).pack(anchor="w", pady=(0, 8))
+    wrapper, footer = frame_base(root, "Dispensação - prescrição", nusp)
+    ctk.CTkLabel(wrapper, text=f"Matrícula: {prescricao.get('patient_record') or '-'} | Paciente: {prescricao.get('patient_name') or '-'} | Clínica: {prescricao.get('sector') or '-'}\n"
+        f"Turno: {shift_label(prescricao.get('shift'))} | Status: {prescricao.get('status') or 'PENDENTE'}", font=('Arial', 15, 'bold'), justify="left", wraplength=390).pack(anchor="w", pady=6)
+    ctk.CTkLabel(wrapper, text="Selecione os itens ou use Dispensar todos.", text_color=COLORS["muted"]).pack(anchor="w", pady=(0, 8))
 
     items = get_prescription_items(prescricao["id"])
     selected_vars = {}
@@ -158,13 +179,13 @@ def mostrar_dispensacao(root, nusp, prescricao):
         selected_vars[item["id"]] = (var, item)
         row = tk.Frame(list_frame, bg=COLORS["surface"], pady=3)
         row.pack(fill="x", anchor="w")
-        cb = tk.Checkbutton(row, variable=var, bg=COLORS["surface"], state=("normal" if remaining > 0 else "disabled"))
+        cb = ttk.Checkbutton(row, variable=var, state="normal" if remaining > 0 else "disabled")
         cb.pack(side="left")
         label = f"{item['name']} {item.get('concentration') or ''} | qtd: {quantity} | dispensado: {dispensed_count}/{quantity} | posição: {item.get('position_label') or '-'} | status: {item.get('status')}"
-        tk.Label(row, text=label, width=105, anchor="w", bg=COLORS["surface"]).pack(side="left")
+        ctk.CTkLabel(row, text=label, anchor="w", justify="left", wraplength=350).pack(side="left", fill="x", expand=True)
 
     action_frame = tk.Frame(wrapper, bg=COLORS["bg"])
-    action_frame.pack(anchor="w", pady=10)
+    action_frame.pack(fill="x", pady=10)
     def selected_items(all_items=False):
         result=[]
         for _iid,(var,it) in selected_vars.items():
@@ -172,17 +193,18 @@ def mostrar_dispensacao(root, nusp, prescricao):
                 if max(int(it.get("quantity") or 1) - get_item_dispensed_count(it["id"]), 0) > 0:
                     result.append(it)
         return result
-    tk.Button(action_frame, text="Dispensar todos", height=2, command=lambda: dispensar_itens_lote(root, nusp, prescricao, selected_items(True))).pack(side="left", padx=(0, 8))
-    tk.Button(action_frame, text="Dispensar apenas selecionados", height=2, command=lambda: dispensar_itens_lote(root, nusp, prescricao, selected_items(False))).pack(side="left", padx=8)
-    tk.Button(action_frame, text="Relatórios da dispensação", height=2, command=lambda: gerar_relatorio_dispensacao(root, nusp, prescricao)).pack(side="left", padx=8)
-    tk.Button(action_frame, text="Estornar medicamento", height=2, command=lambda: mostrar_estorno(root, nusp, prescricao)).pack(side="left", padx=8)
-    add_fixed_footer(wrapper, [("Voltar para prescrições", lambda: mostrar_prescricoes(root, nusp)), ("Voltar ao menu", lambda: menu_tipo(root, nusp))])
+    layout_buttons(action_frame, [
+        action_button(action_frame, text="Dispensar todos", command=lambda: dispensar_itens_lote(root, nusp, prescricao, selected_items(True)), role="primary"),
+        action_button(action_frame, text="Dispensar apenas selecionados", command=lambda: dispensar_itens_lote(root, nusp, prescricao, selected_items(False))),
+        action_button(action_frame, text="Relatórios da dispensação", command=lambda: gerar_relatorio_dispensacao(root, nusp, prescricao)),
+        action_button(action_frame, text="Estornar medicamento", command=lambda: mostrar_estorno(root, nusp, prescricao), role="destructive"),
+    ])
+    add_fixed_footer(footer, [("Voltar para prescrições", lambda: mostrar_prescricoes(root, nusp)), ("Voltar ao menu", lambda: menu_tipo(root, nusp))])
 
 
 def gerar_relatorio_dispensacao(root, nusp, prescricao):
-    janela = tk.Toplevel(root)
+    janela = ctk.CTkToplevel(root)
     janela.title("Relatórios da dispensação")
-    janela.configure(bg=COLORS["bg"])
     janela.transient(root)
     janela.grab_set()
 
@@ -207,36 +229,39 @@ def gerar_relatorio_dispensacao(root, nusp, prescricao):
 
     botoes = tk.Frame(janela, bg=COLORS["bg"])
     botoes.pack(padx=24, pady=18)
-    tk.Button(botoes, text="Salvar PDF", command=executar).pack(side="left", padx=4)
+    action_button(botoes, text="Salvar PDF", command=executar, role="primary").pack(side="left", padx=4)
     if sys.platform.startswith("linux"):
-        tk.Button(botoes, text="Imprimir", command=lambda: executar(imprimir=True)).pack(side="left", padx=4)
-    tk.Button(botoes, text="Fechar", command=janela.destroy).pack(side="left", padx=4)
+        action_button(botoes, text="Imprimir", command=lambda: executar(imprimir=True)).pack(side="left", padx=4)
+    action_button(botoes, text="Fechar", command=janela.destroy).pack(side="left", padx=4)
 
 
+@page_transition(section="prescriptions")
 def mostrar_estorno(root, nusp, prescricao):
-    wrapper = frame_base(root, "Estorno de medicamentos dispensados", nusp)
-    tk.Label(wrapper, text="Use quando a prescrição for cancelada ou houver necessidade de devolver uma unidade ao estoque. Observação é opcional, mas recomendada.", fg="#555", wraplength=980).pack(anchor="w", pady=(0, 10))
+    wrapper, footer = frame_base(root, "Estorno de medicamentos dispensados", nusp)
+    ctk.CTkLabel(wrapper, text="Use quando a prescrição for cancelada ou houver necessidade de devolver uma unidade ao estoque. Observação é opcional, mas recomendada.", wraplength=360, text_color="#555").pack(anchor="w", pady=(0, 10))
     rows = list_active_dispensations_for_prescription(prescricao["id"])
     if not rows:
-        tk.Label(wrapper, text="Ainda não há unidades ativas dispensadas nesta prescrição.").pack(anchor="w", pady=8)
-        tk.Button(wrapper, text="Voltar para prescrição", command=lambda: mostrar_dispensacao(root, nusp, prescricao)).pack(anchor="w", pady=8)
+        ctk.CTkLabel(wrapper, text="Ainda não há unidades ativas dispensadas nesta prescrição.").pack(anchor="w", pady=8)
+        add_fixed_footer(footer, [("Voltar para prescrição", lambda: mostrar_dispensacao(root, nusp, prescricao))])
         return
     selected = tk.StringVar(value=str(rows[0]["id"]))
     for d in rows:
         text = f"ID {d['id']} | {d.get('medicine_name')} {d.get('concentration') or ''} | código de barras: {d.get('qrcode') or d.get('medicine_qrcode')} | dispensado em {d.get('time_stamp')}"
-        tk.Radiobutton(wrapper, text=text, variable=selected, value=str(d["id"]), anchor="w", justify="left").pack(anchor="w", pady=3)
-    tk.Label(wrapper, text="Observação do estorno (opcional):").pack(anchor="w", pady=(12, 2))
-    obs = tk.Text(wrapper, width=95, height=4)
-    obs.pack(anchor="w")
+        tk.Radiobutton(wrapper, text=text, variable=selected, value=str(d["id"]), anchor="w", justify="left", wraplength=370).pack(anchor="w", pady=3)
+    ctk.CTkLabel(wrapper, text="Observação do estorno (opcional):").pack(anchor="w", pady=(12, 2))
+    obs = ctk.CTkTextbox(wrapper, width=1, height=96)
+    obs.pack(fill="x")
+    mark_saved = track_changes(footer, selected.get, lambda: obs.get("1.0", "end"))
     def confirmar():
         try:
             reverse_dispensation(int(selected.get()), nusp, obs.get("1.0", "end").strip())
+            mark_saved()
             messagebox.showinfo("Estorno registrado", "A unidade voltou ao estoque e o evento ficou registrado para rastreabilidade.")
             mostrar_dispensacao(root, nusp, prescricao)
         except Exception as erro:
             messagebox.showerror("Erro", f"Não foi possível estornar.\n{erro}")
-    tk.Button(wrapper, text="Confirmar estorno", height=2, command=confirmar).pack(anchor="w", pady=10)
-    tk.Button(wrapper, text="Voltar para prescrição", command=lambda: mostrar_dispensacao(root, nusp, prescricao)).pack(anchor="w", pady=4)
+    action_button(wrapper, text="Confirmar estorno", command=confirmar, role="destructive").pack(anchor="w", pady=10)
+    add_fixed_footer(footer, [("Voltar para prescrição", lambda: mostrar_dispensacao(root, nusp, prescricao))])
 
 
 def _get_prescription_status(p):
@@ -275,6 +300,7 @@ def _filtrar_ordenar_prescricoes_v17(rows, matricula=None, medico=None, clinica=
     return filtradas
 
 
+@page_transition(section="prescriptions")
 def dispensar_itens_lote(root, nusp, prescricao, items):
     from golgibot.ui.usuarios import menu_tipo
 
@@ -285,30 +311,52 @@ def dispensar_itens_lote(root, nusp, prescricao, items):
     ok, erros, enviados = _enviar_coordenadas_lote(items)
     if not ok:
         erro_txt = "\n".join(erros[:6])
+        if enviados:
+            erro_txt += f"\n{len(enviados)} coleta(s) já confirmada(s) pelo equipamento."
         continuar = messagebox.askyesno(
             "Falha ao enviar ao robô",
             f"Não foi possível enviar as coordenadas à ESP32:\n\n{erro_txt}\n\n"
-            "Deseja continuar mesmo assim (apenas baixa no banco, sem movimentar o robô)?",
+            "Se faltou resposta, uma coleta pode ter ocorrido sem confirmação. "
+            "Confira as unidades antes de tentar novamente.\n\n"
+            "Deseja continuar para a baixa no banco sem enviar novos comandos ao robô?",
         )
         if not continuar:
             return
-    wrapper = frame_base(root, "Bipagem consolidada da dispensação", nusp)
+    wrapper, footer = frame_base(root, "Bipagem consolidada da dispensação", nusp)
     info_banner(wrapper, "Bipe todos os medicamentos listados. A baixa só será registrada ao clicar em Confirmar baixa.").pack(fill="x", pady=(0, 10))
-    tk.Label(wrapper, text=f"Matrícula: {prescricao.get('patient_record') or '-'} | Clínica: {prescricao.get('sector') or '-'} | Turno: {shift_label(prescricao.get('shift'))}", font=("Arial", 12, "bold")).pack(anchor="w", pady=6)
-    entries=[]
-    frame=make_card(wrapper, padx=12, pady=10)
-    frame.pack(anchor="w", fill="x")
-    rowi=0
+    ctk.CTkLabel(wrapper, text=f"Matrícula: {prescricao.get('patient_record') or '-'} | Clínica: {prescricao.get('sector') or '-'} | Turno: {shift_label(prescricao.get('shift'))}", font=('Arial', 15, 'bold')).pack(anchor="w", pady=6)
+    entries = []
+    frame = make_card(wrapper, padx=12, pady=10)
+    frame.pack(fill="x")
     for item in items:
-        quantity=int(item.get("quantity") or 1); already=get_item_dispensed_count(item["id"]); remaining=max(quantity-already,0)
-        for j in range(remaining):
-            tk.Label(frame, text=f"{item['name']} {item.get('concentration') or ''} — unidade {already+j+1}/{quantity}", bg=COLORS["surface"], width=55, anchor="w").grid(row=rowi, column=0, sticky="w", pady=3)
-            e=tk.Entry(frame, width=45)
-            e.grid(row=rowi, column=1, sticky="w", pady=3, padx=6)
-            entries.append((item,e))
-            rowi+=1
+        quantity = int(item.get("quantity") or 1)
+        already = get_item_dispensed_count(item["id"])
+        for unit in range(already + 1, quantity + 1):
+            ctk.CTkLabel(frame, text=f"{item['name']} {item.get('concentration') or ''} — unidade {unit}/{quantity}",
+                         anchor="w", justify="left", wraplength=370).pack(fill="x")
+            entry = form_entry(frame)
+            entry.pack(fill="x", pady=(0, 6))
+            entries.append((item, entry))
+
+    def next_barcode(current, following):
+        if current.get().strip():
+            following.focus_set()
+        return "break"
+
+    for (_, entry), (_, following) in zip(entries, entries[1:]):
+        entry.bind("<Return>", lambda event, current=entry, target=following: next_barcode(current, target))
+    if entries:
+        entries[-1][1].bind("<Return>", lambda event: "break")
+        footer.master.initial_focus = entries[0][1]
+
+    pending = bool(entries or enviados)
+    footer.master.has_unsaved = lambda: pending
+    footer.master.leave_message = (
+        "A dispensação está em andamento. As leituras da tela serão descartadas e as baixas já registradas serão mantidas. "
+        "Verifique as unidades no equipamento antes de iniciar outra dispensação. Deseja sair?"
+    )
     status_var=tk.StringVar(value="")
-    tk.Label(wrapper, textvariable=status_var, fg=COLORS["danger"], wraplength=1000, justify="left").pack(anchor="w", pady=8)
+    ctk.CTkLabel(wrapper, textvariable=status_var, wraplength=360, justify="left", text_color=COLORS["danger"]).pack(anchor="w", pady=8)
 
     def validar_codigos():
         seen=set(); errors=[]
@@ -336,6 +384,7 @@ def dispensar_itens_lote(root, nusp, prescricao, items):
         return errors
 
     def confirmar():
+        nonlocal pending
         errors = validar_codigos()
         if errors:
             status_var.set("Não foi possível confirmar. Verifique na máquina e use 'Dispensar novamente'.\n" + "\n".join(errors[:8]))
@@ -344,6 +393,7 @@ def dispensar_itens_lote(root, nusp, prescricao, items):
         try:
             for item, e in entries:
                 save_dispensation(nusp, prescricao["id"], item["id"], e.get().strip())
+            pending = False
             messagebox.showinfo("Baixa registrada", f"{len(entries)} unidade(s) dispensada(s) com rastreabilidade.")
             mostrar_dispensacao(root, nusp, prescricao)
         except Exception as erro:
@@ -353,10 +403,17 @@ def dispensar_itens_lote(root, nusp, prescricao, items):
         for _item,e in entries:
             e.delete(0, tk.END)
         status_var.set("Campos limpos. Verifique fisicamente o estoque antes de bipar novamente.")
-        entries[0][1].focus_set()
+        if entries:
+            entries[0][1].focus_set()
 
-    btns=tk.Frame(wrapper, bg=COLORS["bg"]); btns.pack(anchor="w", pady=12)
-    tk.Button(btns, text="Confirmar baixa", command=confirmar).pack(side="left", padx=(0,8))
-    tk.Button(btns, text="Dispensar novamente", command=limpar_para_tentar).pack(side="left", padx=8)
-    tk.Button(btns, text="Pausar para emergência", command=lambda: mostrar_prescricoes(root, nusp)).pack(side="left", padx=8)
-    add_fixed_footer(wrapper, [("Voltar para prescrição", lambda: mostrar_dispensacao(root, nusp, prescricao)), ("Voltar ao menu", lambda: menu_tipo(root, nusp))])
+    btns = tk.Frame(wrapper, bg=COLORS["bg"])
+    btns.pack(fill="x", pady=12)
+    confirm_button = action_button(btns, text="Confirmar baixa", command=confirmar, role="primary")
+    if not entries:
+        confirm_button.configure(state="disabled")
+    layout_buttons(btns, [
+        confirm_button,
+        action_button(btns, text="Dispensar novamente", command=limpar_para_tentar),
+        action_button(btns, text="Pausar para emergência", command=lambda: mostrar_prescricoes(root, nusp)),
+    ])
+    add_fixed_footer(footer, [("Voltar para prescrição", lambda: mostrar_dispensacao(root, nusp, prescricao)), ("Voltar ao menu", lambda: menu_tipo(root, nusp))])

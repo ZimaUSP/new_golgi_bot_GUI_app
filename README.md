@@ -38,6 +38,22 @@ Execute o comando de cada aplicativo que quiser abrir. Para usar a API com a int
 
 Se quiser instalar as dependências e adicionar um atalho ao menu de aplicativos, execute `bash install.sh` na pasta do repositório. O atalho aponta para essa pasta. `bash uninstall.sh` remove o atalho.
 
+## Atualizar uma instalação existente
+
+Execute novamente o comando `pip install -r requirements.txt` usando o Python da `.venv`, conforme o exemplo do seu sistema acima. Esse comando instala o CustomTkinter para o GolgiBot e o simulador de prescrição.
+
+Em telas pequenas, use a roda do mouse para percorrer os formulários. No estoque, use a barra horizontal da matriz ou **Shift + roda do mouse** para ver as demais colunas.
+
+## Galeria de componentes
+
+Na raiz do repositório, com a `.venv` ativada, execute:
+
+```bash
+python -m ui.component_gallery
+```
+
+A galeria abre uma janela independente com dados fictícios. Use Tab e Enter para testar a navegação por teclado, valide os campos, abra o diálogo de confirmação e clique nos cabeçalhos para ordenar a tabela.
+
 ## Endereço da API
 
 A API inicia em `http://127.0.0.1:5000`. Se a interface de prescrição precisar acessar outro endereço, defina `GOLGI_API_URL` no terminal antes de iniciar `prescricao.py`.

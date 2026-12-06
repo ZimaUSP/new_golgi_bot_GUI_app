@@ -1,13 +1,21 @@
 import os
+from queue import Empty, Queue
+from threading import Thread
 import tkinter as tk
 from tkinter import ttk, messagebox
 from datetime import datetime, date, timedelta
+
+import customtkinter as ctk
 import requests
+
 from golgibot.dados.demonstracao import seed_demo_data
 from golgibot.dados.esquema import create_tables
 from golgibot.dados.estoque import list_medicines
 from golgibot.dados.prescricoes import create_prescription
-from golgibot.ui.tema import COLORS, apply_theme, make_card, info_banner, section_title
+from golgibot.ui.componentes import (
+    action_button, bind_page_scroll, form_entry, frame_base, layout_buttons, pack_table, page_transition, reveal_focused_widget,
+)
+from golgibot.ui.tema import COLORS, configure_window, create_window, make_card, info_banner
 
 # Mantém o simulador compatível com a API, mas também permite funcionar sem API.
 # Isso evita travar a apresentação caso outro api.py antigo esteja rodando na porta 5000.
@@ -56,47 +64,33 @@ class PrescricaoApp:
     def __init__(self, root):
         self.root = root
         self.root.title("Simulador de Prescrição - Golgi")
-        self.root.geometry("1180x800")
-        self.root.minsize(1040, 700)
-        apply_theme(self.root)
+        configure_window(root, preferred=(1180, 800), minimum=(480, 320))
         self.medicamentos = []
         self.lookup = {}
         self.itens = []
-        self.modo_dados = tk.StringVar(value="tentando API...")
-        self._build()
+        self.modo_dados = tk.StringVar(master=root, value="Conectando à API…")
+        self._load_poll = None
+        self._loading = False
+        root.bind("<Destroy>", self._cancel_load_poll, add="+")
+        bind_page_scroll(root)
+        page_transition(self._build)(self.root)
         self._carregar()
 
-    def _build(self):
-        outer = tk.Frame(self.root, bg=COLORS["bg"])
-        outer.pack(fill="both", expand=True)
-        header = tk.Frame(outer, bg=COLORS["primary"], padx=22, pady=14)
-        header.pack(fill="x")
-        tk.Label(header, text="GolgiBot", font=("Arial", 22, "bold"), bg=COLORS["primary"], fg="white").pack(side="left")
-        tk.Label(header, text="Simulador de entrada de prescrições", font=("Arial", 16, "bold"), bg=COLORS["primary"], fg="white").pack(side="left", padx=24)
+    def _build(self, root):
+        wrapper, _footer = frame_base(root, "Simulador de prescrição")
+        info_banner(wrapper, "Use dados fictícios para testar o fluxo de dispensação.").pack(
+            fill="x", pady=(0, 4)
+        )
+        status = ctk.CTkLabel(wrapper, textvariable=self.modo_dados, text_color=COLORS["muted"],
+                              font=("Arial", 14), anchor="w", justify="left", wraplength=390)
+        status.pack(fill="x", pady=(0, 8))
 
-        canvas = tk.Canvas(outer, highlightthickness=0, bg=COLORS["bg"])
-        scrollbar = ttk.Scrollbar(outer, orient="vertical", command=canvas.yview)
-        canvas.configure(yscrollcommand=scrollbar.set)
-        scrollbar.pack(side="right", fill="y")
-        canvas.pack(side="left", fill="both", expand=True)
-        wrapper = tk.Frame(canvas, padx=24, pady=18, bg=COLORS["bg"])
-        window_id = canvas.create_window((0, 0), window=wrapper, anchor="nw")
-        wrapper.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
-        canvas.bind("<Configure>", lambda e: canvas.itemconfigure(window_id, width=e.width))
-        canvas.bind_all("<MouseWheel>", lambda e: canvas.yview_scroll(int(-1 * (e.delta / 120)), "units"))
-
-        tk.Label(wrapper, text="Simulador de entrada de prescrições", font=("Arial", 24, "bold"), fg=COLORS["text"], bg=COLORS["bg"]).pack(anchor="w", pady=(0, 8))
-        info_banner(
-            wrapper,
-            "Como o hospital ainda não possui prescrição eletrônica estruturada, esta tela simula a entrada de prescrições para testar o fluxo de dispensação.",
-        ).pack(fill="x", anchor="w", pady=(0, 8))
-        tk.Label(wrapper, textvariable=self.modo_dados, fg=COLORS["primary"], bg=COLORS["bg"], font=("Arial", 12, "bold")).pack(anchor="w", pady=(0, 12))
-
-        card_form = make_card(wrapper)
-        card_form.pack(fill="x", anchor="w", pady=(0, 12))
-        tk.Label(card_form, text="Dados da prescrição", font=("Arial", 16, "bold"), fg=COLORS["text"], bg=COLORS["surface"]).pack(anchor="w", pady=(0, 8))
-        form = tk.Frame(card_form, bg=COLORS["surface"])
-        form.pack(anchor="w")
+        form = make_card(wrapper, padx=12, pady=8)
+        form.pack(fill="x", pady=(0, 8))
+        form.columnconfigure(1, weight=1)
+        ctk.CTkLabel(form, text="Dados da prescrição", font=("Arial", 19, "bold")).grid(
+            row=0, column=0, columnspan=2, sticky="w", pady=(0, 4)
+        )
         self.entries = {}
         fields = [
             ("Paciente", "patient_name"),
@@ -114,73 +108,136 @@ class PrescricaoApp:
             "bed": "A-101",
             "programmed_time": datetime.now().strftime("%H:%M"),
         }
-        for i, (label, key) in enumerate(fields):
-            tk.Label(form, text=label + ":").grid(row=i, column=0, sticky="w", pady=3)
-            entry = tk.Entry(form, width=46)
-            entry.grid(row=i, column=1, sticky="w", pady=3, padx=6)
-            entry.insert(0, defaults.get(key, ""))
-            self.entries[key] = entry
+        for row, (label, key) in enumerate(fields, start=1):
+            self.entries[key] = self._entry_row(form, row, label, defaults[key])
 
-        self.continua_var = tk.IntVar(value=0)
-        tk.Checkbutton(form, text="Prescrição contínua / recorrente", variable=self.continua_var).grid(row=len(fields), column=0, columnspan=2, sticky="w", pady=(8, 2))
-        tk.Label(form, text="Intervalo (horas):").grid(row=len(fields)+1, column=0, sticky="w", pady=3)
-        self.intervalo = tk.Entry(form, width=10)
-        self.intervalo.grid(row=len(fields)+1, column=1, sticky="w", pady=3, padx=6)
-        self.intervalo.insert(0, "6")
-        tk.Label(form, text="Gerar para próximas horas:").grid(row=len(fields)+2, column=0, sticky="w", pady=3)
-        self.horizonte = tk.Entry(form, width=10)
-        self.horizonte.grid(row=len(fields)+2, column=1, sticky="w", pady=3, padx=6)
-        self.horizonte.insert(0, "24")
-        tk.Label(form, text="Ex.: 08:00 a cada 6h gera 08:00, 14:00, 20:00 e 02:00 para dispensação por turnos.", fg=COLORS["muted"]).grid(row=len(fields)+3, column=0, columnspan=2, sticky="w", pady=2)
+        recurrence_row = len(fields) + 1
+        self.continua_var = tk.IntVar(master=form, value=0)
+        recurrence = ttk.Checkbutton(form, text="Prescrição contínua", variable=self.continua_var)
+        recurrence.grid(row=recurrence_row, column=0, columnspan=2, sticky="w", pady=(8, 2))
+        recurrence.bind("<FocusIn>", reveal_focused_widget, add="+")
+        self.intervalo = self._entry_row(form, recurrence_row + 1, "Intervalo em horas", "6")
+        self.horizonte = self._entry_row(form, recurrence_row + 2, "Período em horas", "24")
+        ctk.CTkLabel(
+            form, text="Na prescrição contínua, 08:00 com intervalo de 6 h gera 08:00, 14:00, 20:00 e 02:00.",
+            text_color=COLORS["muted"], font=("Arial", 14), wraplength=360, justify="left",
+        ).grid(row=recurrence_row + 3, column=0, columnspan=2, sticky="w", pady=(4, 0))
 
-        sep = tk.Frame(wrapper, height=1, bg=COLORS["border"])
-        sep.pack(fill="x", pady=12)
+        add_frame = make_card(wrapper, padx=12, pady=8)
+        add_frame.pack(fill="x", pady=(0, 8))
+        add_frame.columnconfigure(1, weight=1)
+        ctk.CTkLabel(add_frame, text="Adicionar medicamento", font=("Arial", 19, "bold")).grid(
+            row=0, column=0, columnspan=2, sticky="w", pady=(0, 4)
+        )
+        ctk.CTkLabel(add_frame, text="Medicamento").grid(row=1, column=0, sticky="w")
+        self.combo = ttk.Combobox(add_frame, width=14, state="readonly")
+        self.combo.grid(row=1, column=1, sticky="ew", padx=(8, 0), pady=3)
+        self.combo.bind("<FocusIn>", reveal_focused_widget, add="+")
+        self.qtd = self._entry_row(add_frame, 2, "Quantidade", "1")
+        self.dose = self._entry_row(add_frame, 3, "Dose / observação", "")
+        add_actions = tk.Frame(add_frame, bg=COLORS["surface"])
+        add_actions.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(4, 0))
+        self.add_button = action_button(add_actions, "Adicionar item", self.adicionar_item, role="primary")
+        self.reload_button = action_button(add_actions, "Recarregar lista", self._carregar)
+        layout_buttons(add_actions, [self.add_button, self.reload_button])
 
-        section_title(wrapper, "Adicionar medicamento à prescrição").pack(anchor="w")
-        add_frame = tk.Frame(wrapper)
-        add_frame.pack(anchor="w", pady=4)
-        tk.Label(add_frame, text="Medicamento:").grid(row=0, column=0, sticky="w")
-        self.combo = ttk.Combobox(add_frame, width=65, state="readonly")
-        self.combo.grid(row=0, column=1, padx=6, pady=3)
-        tk.Button(add_frame, text="Recarregar lista", command=self._carregar).grid(row=0, column=2, padx=6)
+        items_card = make_card(wrapper, padx=12, pady=8)
+        items_card.pack(fill="x")
+        ctk.CTkLabel(items_card, text="Itens da prescrição", font=("Arial", 19, "bold")).pack(anchor="w")
+        self.lista = ttk.Treeview(items_card, columns=("medicamento", "quantidade", "dose"),
+                                  show="headings", selectmode="browse", height=5)
+        self.lista.bind("<FocusIn>", reveal_focused_widget, add="+")
+        for column, title, width in (
+            ("medicamento", "Medicamento", 220), ("quantidade", "Qtd.", 55), ("dose", "Dose / observação", 210)
+        ):
+            self.lista.heading(column, text=title)
+            self.lista.column(column, width=width, stretch=False)
+        pack_table(self.lista)
+        details = ctk.CTkLabel(items_card, text="Selecione um item para ver os dados completos.",
+                               wraplength=360, anchor="w", justify="left", text_color=COLORS["muted"])
+        details.pack(fill="x", pady=(0, 6))
 
-        tk.Label(add_frame, text="Quantidade:").grid(row=1, column=0, sticky="w")
-        self.qtd = tk.Entry(add_frame, width=8)
-        self.qtd.grid(row=1, column=1, sticky="w", padx=6, pady=3)
-        self.qtd.insert(0, "1")
-        tk.Label(add_frame, text="Dose/observação:").grid(row=2, column=0, sticky="w")
-        self.dose = tk.Entry(add_frame, width=68)
-        self.dose.grid(row=2, column=1, sticky="w", padx=6, pady=3)
-        tk.Button(add_frame, text="Adicionar item", command=self.adicionar_item).grid(row=2, column=2, padx=6)
-
-        self.lista = tk.Listbox(wrapper, width=112, height=10)
-        self.lista.pack(anchor="w", pady=8)
-        btns = tk.Frame(wrapper)
-        btns.pack(anchor="w")
-        tk.Button(btns, text="Remover item selecionado", command=self.remover_item).pack(side="left", padx=(0, 8))
-        tk.Button(btns, text="Criar prescrição teste rápida", command=self.criar_prescricao_teste).pack(side="left")
-        tk.Button(wrapper, text="Enviar prescrição simulada", height=2, command=self.enviar).pack(anchor="w", pady=14)
-
-    def _carregar(self):
-        origem = "API"
-        try:
-            self.medicamentos = carregar_medicamentos_api()
-            self.modo_dados.set(f"Modo: API conectada em {API_URL}")
-        except Exception as erro_api:
-            try:
-                self.medicamentos = carregar_medicamentos_local()
-                origem = "LOCAL"
-                self.modo_dados.set(
-                    "Modo: banco local. A API não respondeu corretamente; o simulador continuará funcionando pela base SQLite da pasta."
-                )
-            except Exception as erro_local:
-                messagebox.showerror(
-                    "Erro",
-                    "Não foi possível carregar medicamentos pela API nem pelo banco local.\n\n"
-                    f"Erro da API: {erro_api}\n\nErro local: {erro_local}"
-                )
+        def show_item_details(_event):
+            selection = self.lista.selection()
+            if not selection:
+                details.configure(text="Selecione um item para ver os dados completos.")
                 return
+            medicine, quantity, dose = self.lista.item(selection[0], "values")
+            details.configure(text=f"{medicine}\nQuantidade: {quantity}\nDose / observação: {dose or '—'}")
 
+        self.lista.bind("<<TreeviewSelect>>", show_item_details)
+        item_actions = tk.Frame(items_card, bg=COLORS["surface"])
+        item_actions.pack(fill="x")
+        remove_button = action_button(item_actions, "Remover item selecionado", self.remover_item)
+        self.quick_button = action_button(item_actions, "Criar prescrição teste rápida", self.criar_prescricao_teste)
+        self.send_button = action_button(item_actions, "Enviar prescrição simulada", self.enviar, role="primary")
+        layout_buttons(item_actions, [remove_button, self.quick_button, self.send_button])
+
+    @staticmethod
+    def _entry_row(parent, row, label, default):
+        ctk.CTkLabel(parent, text=label).grid(row=row, column=0, sticky="w")
+        entry = form_entry(parent, width=150)
+        entry.grid(row=row, column=1, sticky="ew", padx=(8, 0), pady=3)
+        entry.insert(0, default)
+        return entry
+
+    def _append_item(self, med, item):
+        self.itens.append(item)
+        name = f"{med['name']} {med.get('concentration') or ''}".strip()
+        row = self.lista.insert("", "end", values=(name, item["quantity"], item["dose_text"]))
+        self.lista.see(row)
+
+    def _clear_items(self):
+        self.itens.clear()
+        self.lista.delete(*self.lista.get_children())
+
+    def _cancel_load_poll(self, event):
+        if event.widget is self.root and self._load_poll is not None:
+            self.root.after_cancel(self._load_poll)
+            self._load_poll = None
+
+    def _carregar(self, *, ao_concluir=None):
+        if self._loading:
+            return
+        self._loading = True
+        buttons = (self.add_button, self.reload_button, self.quick_button, self.send_button)
+        for button in buttons:
+            button.configure(state="disabled")
+        self.modo_dados.set("Carregando medicamentos…")
+        result = Queue()
+
+        def fetch():
+            try:
+                result.put((carregar_medicamentos_api(), f"Modo: API conectada em {API_URL}", None))
+            except Exception as erro_api:
+                try:
+                    result.put((carregar_medicamentos_local(), "Modo: banco local. A API está indisponível.", None))
+                except Exception as erro_local:
+                    result.put((None, "Falha ao carregar medicamentos.", f"Erro da API: {erro_api}\n\nErro local: {erro_local}"))
+
+        def collect():
+            try:
+                medicines, status, error = result.get_nowait()
+            except Empty:
+                self._load_poll = self.root.after(50, collect)
+                return
+            self._load_poll = None
+            self._loading = False
+            for button in buttons:
+                button.configure(state="normal")
+            self.modo_dados.set(status)
+            if error is not None:
+                messagebox.showerror("Erro", "Não foi possível carregar medicamentos.\n\n" + error, parent=self.root)
+                return
+            self._set_medicamentos(medicines)
+            if medicines and ao_concluir is not None:
+                ao_concluir()
+
+        Thread(target=fetch, daemon=True).start()
+        self._load_poll = self.root.after(50, collect)
+
+    def _set_medicamentos(self, medicines):
+        self.medicamentos = medicines
         self.lookup = {}
         values = []
         for med in self.medicamentos:
@@ -191,13 +248,11 @@ class PrescricaoApp:
         if values:
             self.combo.current(0)
         else:
+            self.combo.set("")
             messagebox.showwarning(
                 "Sem medicamentos",
                 "Nenhum medicamento cadastrado. Cadastre tipos de medicamentos no app principal."
             )
-        if origem == "LOCAL":
-            # Não é erro: é uma proteção para permitir testar sem API.
-            pass
 
     def adicionar_item(self):
         label = self.combo.get()
@@ -218,25 +273,21 @@ class PrescricaoApp:
             "dose_text": self.dose.get().strip() or med.get("default_dose") or "",
             "observations": "",
         }
-        self.itens.append(item)
-        self.lista.insert(
-            tk.END,
-            f"{med['name']} {med.get('concentration') or ''} | qtd {qtd} | {item['dose_text']}"
-        )
+        self._append_item(med, item)
 
     def remover_item(self):
-        idx = self.lista.curselection()
-        if not idx:
+        selected = self.lista.selection()
+        if not selected:
             return
-        i = idx[0]
-        self.lista.delete(i)
-        self.itens.pop(i)
+        row = selected[0]
+        self.itens.pop(self.lista.index(row))
+        self.lista.delete(row)
 
     def criar_prescricao_teste(self):
         if not self.medicamentos:
-            self._carregar()
-        self.itens.clear()
-        self.lista.delete(0, tk.END)
+            self._carregar(ao_concluir=self.criar_prescricao_teste)
+            return
+        self._clear_items()
         for idx, med in enumerate(self.medicamentos[:2]):
             qty = 2 if idx == 0 else 1
             item = {
@@ -245,8 +296,7 @@ class PrescricaoApp:
                 "dose_text": med.get("default_dose") or "Dose teste",
                 "observations": "Item automático de teste",
             }
-            self.itens.append(item)
-            self.lista.insert(tk.END, f"{med['name']} {med.get('concentration') or ''} | qtd {qty} | {item['dose_text']}")
+            self._append_item(med, item)
         self.enviar()
 
     def _gerar_payloads_por_recorrencia(self, payload_base):
@@ -324,11 +374,10 @@ class PrescricaoApp:
             self.modo_dados.set("Modo: banco local após falha da API")
         modo = "prescrição" if criadas == 1 else "ocorrências de prescrição contínua"
         messagebox.showinfo("Sucesso", f"{criadas} {modo} criada(s). Elas aparecerão no app de dispensação nas próximas 24h.")
-        self.itens.clear()
-        self.lista.delete(0, tk.END)
+        self._clear_items()
 
 
 def main():
-    root = tk.Tk()
+    root = create_window()
     PrescricaoApp(root)
     root.mainloop()
