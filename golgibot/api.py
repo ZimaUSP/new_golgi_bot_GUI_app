@@ -1,6 +1,7 @@
 from flask import Flask, jsonify, request
 from datetime import datetime, date
 
+from golgibot.dados.conexao import DEMO_MODE, DEMO_MODE_HEADER
 from golgibot.dados.demonstracao import seed_demo_data
 from golgibot.dados.esquema import create_tables
 from golgibot.dados.estoque import (
@@ -20,7 +21,7 @@ seed_demo_data()
 
 @app.route("/health", methods=["GET"])
 def health():
-    return jsonify({"status": "ok", "message": "API funcionando"})
+    return jsonify({"status": "ok", "message": "API funcionando", "demo_mode": DEMO_MODE})
 
 
 @app.route("/medicines", methods=["GET", "POST"])
@@ -72,6 +73,9 @@ def prescriptions():
         for p in prescriptions:
             p["items"] = get_prescription_items(p["id"])
         return jsonify(prescriptions)
+
+    if request.headers.get(DEMO_MODE_HEADER) == "1" and not DEMO_MODE:
+        return jsonify({"error": "Esta API está em modo operacional."}), 409
 
     data = request.get_json() or {}
     doctor = str(data.get("doctor", "")).strip()

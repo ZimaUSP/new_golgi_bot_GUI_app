@@ -23,7 +23,8 @@ class TableColumn:
 class DataTable(tk.Frame):
     """Recebe linhas como um mapeamento de ID estável para valores em ordem de coluna."""
 
-    def __init__(self, parent, columns, *, height=8, selectmode="browse", on_select=None, on_activate=None):
+    def __init__(self, parent, columns, *, height=8, selectmode="browse", on_select=None,
+                 on_activate=None, autohide_scrollbars=False):
         self._columns = tuple(columns)
         keys = tuple(column.key for column in self._columns)
         if not keys or len(set(keys)) != len(keys):
@@ -35,7 +36,8 @@ class DataTable(tk.Frame):
 
         self.tree = ttk.Treeview(self, columns=keys, show="headings", height=height, selectmode=selectmode)
         self.tree.grid(row=0, column=0, sticky="nsew")
-        self.vertical_scrollbar, self.horizontal_scrollbar = attach_table_scrollbars(self, self.tree)
+        self.vertical_scrollbar, self.horizontal_scrollbar = attach_table_scrollbars(
+            self, self.tree, autohide=autohide_scrollbars)
         self.tree.tag_configure("even", background=COLORS["surface"])
         self.tree.tag_configure("odd", background=COLORS["background"])
         for column in self._columns:
@@ -44,7 +46,17 @@ class DataTable(tk.Frame):
             if column.sortable:
                 self.tree.heading(column.key, command=lambda key=column.key: self.sort_by(key))
 
-        self.tree.bind("<FocusIn>", reveal_focused_widget, add="+")
+        def focus_table(event):
+            self._ensure_focused_row()
+            reveal_focused_widget(event)
+
+        def scroll_horizontally(direction):
+            self.tree.xview_scroll(direction, "units")
+            return "break"
+
+        self.tree.bind("<FocusIn>", focus_table, add="+")
+        self.tree.bind("<Shift-Left>", lambda _event: scroll_horizontally(-1))
+        self.tree.bind("<Shift-Right>", lambda _event: scroll_horizontally(1))
         if on_select is not None:
             self.tree.bind("<<TreeviewSelect>>", lambda _event: on_select(self.tree.selection()), add="+")
         if on_activate is not None:
@@ -80,6 +92,16 @@ class DataTable(tk.Frame):
             self.tree.selection_set(selected)
         if focused in updated:
             self.tree.focus(focused)
+        elif self.tree.focus_get() is self.tree:
+            self._ensure_focused_row()
+
+    def _ensure_focused_row(self):
+        if self.tree.focus() or not (rows := self.tree.get_children()):
+            return
+        first = rows[0]
+        self.tree.focus(first)
+        if self.tree.cget("selectmode") != "none":
+            self.tree.selection_set(first)
 
     def sort_by(self, key):
         """Ordena a coluna e inverte a direção em cliques sucessivos."""

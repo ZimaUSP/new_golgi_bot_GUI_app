@@ -320,26 +320,38 @@ def pack_table(tree, *, pady=6):
     attach_table_scrollbars(holder, tree)
 
 
-def attach_table_scrollbars(holder, tree):
+def attach_table_scrollbars(holder, tree, *, autohide=False):
     holder.columnconfigure(0, weight=1)
     holder.rowconfigure(0, weight=1)
     vertical = ttk.Scrollbar(holder, orient="vertical", command=tree.yview)
     horizontal = ttk.Scrollbar(holder, orient="horizontal", command=tree.xview)
     vertical.grid(row=0, column=1, sticky="ns")
     horizontal.grid(row=1, column=0, sticky="ew")
-    tree.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
+    def update_view(bar, first, last):
+        bar.set(first, last)
+        needed = float(first) > 0 or float(last) < 1
+        if needed and not bar.winfo_manager():
+            bar.grid()
+        elif not needed and bar.winfo_manager():
+            bar.grid_remove()
+
+    if autohide:
+        tree.configure(yscrollcommand=lambda first, last: update_view(vertical, first, last),
+                       xscrollcommand=lambda first, last: update_view(horizontal, first, last))
+    else:
+        tree.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
     bind_scrollbar_wheel(vertical, tree.yview)
     bind_scrollbar_wheel(horizontal, tree.xview)
     return vertical, horizontal
 
 
-def frame_base(root, titulo, nusp=None, *, full_access=None):
+def frame_base(root, titulo, nusp=None, *, full_access=None, horizontal=True):
     """Página padrão com cabeçalho fixo e rolagem."""
     shell = getattr(root, "_app_shell", None)
     if shell is not None:
         outer = Page(shell.content)
         outer.title = titulo
-        content = scrollable_content(outer, horizontal=True)
+        content = scrollable_content(outer, horizontal=horizontal)
         return content, tk.Frame(outer, bg=COLORS["surface"])
 
     outer = Page(root)
@@ -481,7 +493,7 @@ def add_fixed_footer(footer, buttons):
     return footer
 
 
-def _trace_auto_filter(owner, variables, callback):
+def _trace_auto_filter(owner, variables, callback, *, debounce_ms=0):
     """Agrupa as mudanças de filtro feitas no mesmo evento da interface."""
     pending = None
     page = owner
@@ -496,8 +508,11 @@ def _trace_auto_filter(owner, variables, callback):
 
     def schedule(*_):
         nonlocal pending
+        if pending is not None and debounce_ms:
+            owner.after_cancel(pending)
+            pending = None
         if pending is None:
-            pending = owner.after(0, lambda: refresh(skip_hidden_page=True))
+            pending = owner.after(debounce_ms, lambda: refresh(skip_hidden_page=True))
 
     traces = [(variable, variable.trace_add("write", schedule)) for variable in variables]
 

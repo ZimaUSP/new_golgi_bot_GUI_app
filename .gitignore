@@ -10,3 +10,5 @@ venv/
 /golgibot.db-journal
 /golgibot.db-wal
 /golgibot.db-shm
+/golgibot-demo.db
+/golgibot-demo.db-*

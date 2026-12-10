@@ -1,7 +1,9 @@
 import os
+import re
 from datetime import datetime
 
 from golgibot.dados.conexao import get_connection
+from golgibot.dados.estoque import make_position_label
 
 
 def get_setting(key, default=None):
@@ -80,6 +82,28 @@ def list_coordinates():
     rows = [dict(r) for r in cursor.fetchall()]
     conn.close()
     return rows
+
+
+def stock_grid_positions():
+    """Posições da grade configurada e pontos adicionais com calibração registrada."""
+    def dimension(key, default):
+        try:
+            value = int(get_setting(key, default))
+            return value if value > 0 else default
+        except (TypeError, ValueError):
+            return default
+
+    # Instalações antigas só têm coordenadas para algumas posições.
+    rows = dimension("stock_grid_rows", 10)
+    columns = dimension("stock_grid_columns", 20)
+    positions = {(row, col) for row in range(1, rows + 1) for col in range(1, columns + 1)}
+    for coordinate in list_coordinates():
+        label = coordinate["position_label"]
+        if isinstance(label, str) and re.fullmatch(r"[0-9]+-[A-Za-z]+", label):
+            row, col = _label_to_row_col(label)
+            if row > 0 and label == make_position_label(row, col):
+                positions.add((row, col))
+    return positions
 
 
 def populate_default_coordinates(spacing_cm=100.0):

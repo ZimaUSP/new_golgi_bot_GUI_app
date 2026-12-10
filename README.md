@@ -54,6 +54,22 @@ python -m ui.component_gallery
 
 A galeria abre uma janela independente com dados fictícios. Use Tab e Enter para testar a navegação por teclado, valide os campos, abra o diálogo de confirmação e clique nos cabeçalhos para ordenar a tabela.
 
+## Modo de demonstração
+
+O GolgiBot usa o banco operacional `golgibot.db` por padrão e autentica as contas já cadastradas. Para exibir as credenciais de teste e o botão de preparação de dados fictícios na tela de login, inicie o aplicativo com `GOLGI_DEMO=1`.
+
+```bash
+GOLGI_DEMO=1 .venv/bin/python main.py
+```
+
+```powershell
+$env:GOLGI_DEMO = "1"
+.\.venv\Scripts\python.exe main.py
+Remove-Item Env:GOLGI_DEMO
+```
+
+O modo de demonstração usa o arquivo separado `golgibot-demo.db`. Para enviar prescrições simuladas, inicie também `prescricao.py` com `GOLGI_DEMO=1`. O simulador usa a API quando ela confirma o mesmo modo. Se a API estiver indisponível ou em modo operacional, o simulador usa a base local de demonstração. Para compartilhar a mesma base via API, inicie `api.py` com `GOLGI_DEMO=1`.
+
 ## Endereço da API
 
 A API inicia em `http://127.0.0.1:5000`. Se a interface de prescrição precisar acessar outro endereço, defina `GOLGI_API_URL` no terminal antes de iniciar `prescricao.py`.
@@ -65,6 +81,10 @@ $env:GOLGI_API_URL = "http://127.0.0.1:5000"
 ```bash
 export GOLGI_API_URL="http://127.0.0.1:5000"
 ```
+
+## Dimensões da matriz do dispensador
+
+A matriz usa `stock_grid_rows` e `stock_grid_columns` da tabela de configurações `settings` quando definidos. Instalações sem esses valores usam a grade original de 10 linhas e 20 colunas. Posições já cadastradas ou calibradas continuam visíveis mesmo quando ficam fora desses limites. A configuração da grade não cria nem altera coordenadas de calibração.
 
 ## Configurar a impressora Wi-Fi na Labrador (Debian)
 

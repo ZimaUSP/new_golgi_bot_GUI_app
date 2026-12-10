@@ -1,13 +1,15 @@
 import sqlite3
 from datetime import datetime
 
-from golgibot.dados.conexao import get_connection
+from golgibot.dados.conexao import DEMO_MODE, get_connection, require_demo_mode
 from golgibot.dados.esquema import create_tables
 from golgibot.dados.estoque import make_position_label
 from golgibot.dados.prescricoes import shift_from_time, shift_label
 
 
 def seed_demo_data():
+    if not DEMO_MODE:
+        return
     create_tables()
     conn = get_connection()
     cursor = conn.cursor()
@@ -89,6 +91,7 @@ def prepare_usability_test_data(observer_nusp="SISTEMA"):
     estoque e cerca de 20 prescrições por turno. Também cria códigos estáveis
     usados nas tarefas do formulário de teste.
     """
+    require_demo_mode()
     create_tables()
     now = datetime.now()
     today = now.date().isoformat()

@@ -1,5 +1,6 @@
 """Controles reutilizáveis que usam os estilos do GolgiBot."""
 
+import tkinter as tk
 from tkinter import messagebox, ttk
 
 import customtkinter as ctk
@@ -29,6 +30,26 @@ class SecondaryButton(ActionButton):
 class DangerButton(ActionButton):
     def __init__(self, parent, text, command=None, **options):
         super().__init__(parent, text, command, role="destructive", **options)
+
+
+class SegmentedSelector(ctk.CTkFrame):
+    """Seleção exclusiva com os mesmos controles de teclado dos botões do tema."""
+
+    def __init__(self, parent, values, *, variable):
+        super().__init__(parent, fg_color="transparent", border_width=0)
+        self._variable = variable
+        self._buttons = {}
+        for index, value in enumerate(values):
+            self.columnconfigure(index, weight=1, uniform="segments")
+            button = SecondaryButton(self, value, lambda choice=value: self.select(choice), width=1)
+            button.grid(row=0, column=index, sticky="ew")
+            self._buttons[value] = button
+        self.select(variable.get())
+
+    def select(self, value):
+        for label, button in self._buttons.items():
+            button.configure(**BUTTON_STYLES["primary" if label == value else "secondary"])
+        self._variable.set(value)
 
 
 class IconButton(ActionButton):
@@ -90,14 +111,103 @@ class StatCard(Card):
         self.value_label.configure(text=str(value))
 
 
+class CardGrid(_TransparentFrame):
+    """Distribui cartões em colunas de largura semelhante."""
+
+    def __init__(self, parent, *, min_width, max_columns):
+        super().__init__(parent)
+        self._cards = []
+        self._columns = 0
+        self._min_width = min_width
+        self._max_columns = max_columns
+        tk.Frame.bind(self, "<Configure>", lambda event: self._layout(event.width))
+
+    def add(self, card):
+        self._cards.append(card)
+        self._columns = 0
+        self._layout(self.winfo_width())
+
+    def _layout(self, width):
+        scale = ctk.ScalingTracker.get_widget_scaling(self)
+        columns = max(1, min(self._max_columns, len(self._cards), int(width / (self._min_width * scale))))
+        if columns == self._columns:
+            return
+        self._columns = columns
+        gap = round(SPACING["sm"] * scale)
+        for column in range(self._max_columns):
+            self.columnconfigure(column, weight=int(column < columns), uniform="cards" if column < columns else "")
+        for index, card in enumerate(self._cards):
+            row, column = divmod(index, columns)
+            tk.Frame.grid(card, row=row, column=column, sticky="nsew",
+                          padx=(0, gap if column < columns - 1 else 0), pady=(0, gap))
+
+
+class ActionCard(Card):
+    """Atalho com uma área clicável e um único ponto de foco por teclado."""
+
+    def __init__(self, parent, title, description, icon, command):
+        super().__init__(parent)
+        self.body.columnconfigure(1, weight=1)
+        picture = ctk.CTkLabel(self.body, text="", height=0,
+                               image=load_icon(self.body, icon, color=COLORS["primary"]))
+        picture.grid(row=0, column=0, sticky="nw", padx=(0, SPACING["sm"]))
+        heading = _text(self.body, title, role="card_title")
+        heading.grid(row=0, column=1, sticky="ew")
+        detail = _text(self.body, description, color="text_secondary")
+        detail.grid(row=1, column=1, sticky="ew", pady=(SPACING["xs"], 0))
+        tk.Frame.configure(self, takefocus=True)
+
+        hovered = False
+
+        def highlight():
+            focused = self.focus_get() is self
+            self.configure(fg_color=COLORS["primary_light"] if hovered or focused else COLORS["surface"],
+                           border_color=COLORS["primary"] if focused else COLORS["border"])
+
+        def hover(event):
+            nonlocal hovered
+            hovered = 0 <= event.x < self.winfo_width() and 0 <= event.y < self.winfo_height()
+            highlight()
+
+        def focus_enter(event):
+            highlight()
+            reveal_focused_widget(event)
+
+        def activate(_event):
+            command()
+            return "break"
+
+        for widget in (self, self.body, picture, heading, detail):
+            tk.Misc.configure(widget, cursor="hand2")
+            widget.bind("<Button-1>", activate, add="+")
+            if isinstance(widget, ctk.CTkFrame):
+                tk.Frame.bind(widget, "<Button-1>", activate, add="+")
+        tk.Frame.bind(self, "<Enter>", hover)
+        tk.Frame.bind(self, "<Leave>", hover)
+        tk.Frame.bind(self, "<FocusIn>", focus_enter)
+        tk.Frame.bind(self, "<FocusOut>", lambda _event: highlight())
+        for key in ("<Return>", "<space>"):
+            tk.Frame.bind(self, key, activate)
+
+
 class SectionHeader(_TransparentFrame):
     title_role = "section_title"
 
     def __init__(self, parent, title, description=None):
         super().__init__(parent)
-        _text(self, title, role=self.title_role).pack(fill="x")
-        if description:
-            _text(self, description, color="text_secondary").pack(fill="x", pady=(SPACING["xs"], 0))
+        if title:
+            _text(self, title, role=self.title_role).pack(fill="x")
+        self._description = None
+        if description is not None:
+            self._description = _text(self, description, color="text_secondary")
+            self._description.pack(fill="x", pady=(SPACING["xs"], 0))
+
+    def set_description(self, description):
+        if self._description is None:
+            self._description = _text(self, description, color="text_secondary")
+            self._description.pack(fill="x", pady=(SPACING["xs"], 0))
+        else:
+            self._description.configure(text=description)
 
 
 class PageHeader(SectionHeader):
@@ -216,6 +326,32 @@ class StatusLabel(ctk.CTkLabel):
     def set_status(self, text, *, kind="neutral"):
         bg, fg = feedback_colors(kind)
         self.configure(text=text, fg_color=bg, text_color=fg)
+
+
+class StepIndicator(Card):
+    def __init__(self, parent, steps, *, current=0, unconfirmed=()):
+        super().__init__(parent)
+        self._steps = steps
+        self._unconfirmed = unconfirmed
+        self._caption = _text(self.body, role="body_bold")
+        self._caption.pack(fill="x", pady=(0, SPACING["xs"]))
+        grid = CardGrid(self.body, min_width=SPACING["xxl"] * 2, max_columns=len(steps))
+        grid.pack(fill="x")
+        self._labels = [StatusLabel(grid, "") for _ in steps]
+        for label in self._labels:
+            grid.add(label)
+        self.set_step(current)
+
+    def set_step(self, current):
+        self._caption.configure(text=f"Etapa atual · {self._steps[current]}")
+        for index, (step, label) in enumerate(zip(self._steps, self._labels)):
+            if index in self._unconfirmed:
+                kind = "warning"
+            elif index < current:
+                kind = "success"
+            else:
+                kind = "info" if index == current else "neutral"
+            label.set_status(f"{index + 1} · {step}", kind=kind)
 
 
 class EmptyState(_TransparentFrame):

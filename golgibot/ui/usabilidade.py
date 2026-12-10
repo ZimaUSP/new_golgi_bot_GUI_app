@@ -5,6 +5,7 @@ from tkinter import filedialog, messagebox, ttk
 import customtkinter as ctk
 
 from golgibot.dados.usuarios import has_full_access
+from golgibot.dados.conexao import DEMO_MODE
 from golgibot.dados.demonstracao import prepare_usability_test_data
 from golgibot.dados.usabilidade import list_usability_test_results, save_usability_test_result
 from golgibot.exportacao import export_usability_test_results_csv, export_usability_test_results_pdf
@@ -55,6 +56,8 @@ def mostrar_dados_teste_preparados(resumo):
 
 @page_transition(section="usability")
 def mostrar_modo_teste(root, nusp):
+    if not DEMO_MODE:
+        return
     from golgibot.ui.usuarios import menu_tipo
 
     wrapper, footer = frame_base(root, "Modo teste de usabilidade", nusp)

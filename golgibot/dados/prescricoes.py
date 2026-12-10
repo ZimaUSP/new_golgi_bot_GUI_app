@@ -1,3 +1,5 @@
+from datetime import date
+
 from golgibot.dados.conexao import get_connection
 from golgibot.dados.eventos import log_event
 
@@ -58,14 +60,26 @@ def create_prescription(doctor, sector, medicine_ids, date_stamp, time_stamp, pr
     return prescription_id
 
 
-def get_prescriptions(status=None):
+def get_prescriptions(status=None, *, scheduled_date: date | None = None):
     conn = get_connection()
     cursor = conn.cursor()
     sql = "SELECT id, patient_name, patient_record, doctor, sector, bed, date_stamp, time_stamp, programmed_time, shift, recurrence_interval_hours, recurrence_group, status FROM prescriptions"
     params = []
+    filters = []
     if status:
-        sql += " WHERE status = ?"
+        filters.append("status = ?")
         params.append(status)
+    if scheduled_date is not None:
+        # Registros da API podem ter mês e dia sem zero à esquerda.
+        year, month, day = scheduled_date.year, scheduled_date.month, scheduled_date.day
+        dates = sorted({f"{year:04d}-{m}-{d}"
+                        for m in (str(month), f"{month:02d}")
+                        for d in (str(day), f"{day:02d}")})
+        placeholders = ", ".join("?" for _ in dates)
+        filters.append(f"date_stamp IN ({placeholders})")
+        params.extend(dates)
+    if filters:
+        sql += " WHERE " + " AND ".join(filters)
     sql += " ORDER BY date_stamp DESC, programmed_time"
     cursor.execute(sql, params)
     rows = [dict(r) for r in cursor.fetchall()]

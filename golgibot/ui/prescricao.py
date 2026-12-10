@@ -8,6 +8,7 @@ from datetime import datetime, date, timedelta
 import customtkinter as ctk
 import requests
 
+from golgibot.dados.conexao import DEMO_MODE, DEMO_MODE_HEADER, require_demo_mode
 from golgibot.dados.demonstracao import seed_demo_data
 from golgibot.dados.esquema import create_tables
 from golgibot.dados.estoque import list_medicines
@@ -22,7 +23,16 @@ from golgibot.ui.tema import COLORS, configure_window, create_window, make_card,
 API_URL = os.environ.get("GOLGI_API_URL", "http://127.0.0.1:5000")
 
 
+def _verificar_api_demo():
+    response = requests.get(f"{API_URL}/health", timeout=3, allow_redirects=False)
+    response.raise_for_status()
+    if response.json().get("demo_mode") is not True:
+        raise RuntimeError("A API não confirmou o modo de demonstração.")
+
+
 def carregar_medicamentos_api():
+    if DEMO_MODE:
+        _verificar_api_demo()
     response = requests.get(f"{API_URL}/medicines", timeout=3)
     response.raise_for_status()
     return response.json()
@@ -35,12 +45,16 @@ def carregar_medicamentos_local():
 
 
 def enviar_prescricao_api(payload):
-    response = requests.post(f"{API_URL}/prescriptions", json=payload, timeout=5)
+    require_demo_mode()
+    _verificar_api_demo()
+    response = requests.post(f"{API_URL}/prescriptions", json=payload, timeout=5,
+                             headers={DEMO_MODE_HEADER: "1"}, allow_redirects=False)
     response.raise_for_status()
     return response.json()
 
 
 def enviar_prescricao_local(payload):
+    require_demo_mode()
     create_tables()
     seed_demo_data()
     pid = create_prescription(
@@ -78,7 +92,9 @@ class PrescricaoApp:
 
     def _build(self, root):
         wrapper, _footer = frame_base(root, "Simulador de prescrição")
-        info_banner(wrapper, "Use dados fictícios para testar o fluxo de dispensação.").pack(
+        instructions = ("Use dados fictícios para testar o fluxo de dispensação." if DEMO_MODE
+                        else "Inicie com GOLGI_DEMO=1 para enviar prescrições simuladas.")
+        info_banner(wrapper, instructions).pack(
             fill="x", pady=(0, 4)
         )
         status = ctk.CTkLabel(wrapper, textvariable=self.modo_dados, text_color=COLORS["muted"],
@@ -169,8 +185,11 @@ class PrescricaoApp:
         item_actions = tk.Frame(items_card, bg=COLORS["surface"])
         item_actions.pack(fill="x")
         remove_button = action_button(item_actions, "Remover item selecionado", self.remover_item)
-        self.quick_button = action_button(item_actions, "Criar prescrição teste rápida", self.criar_prescricao_teste)
-        self.send_button = action_button(item_actions, "Enviar prescrição simulada", self.enviar, role="primary")
+        simulation_state = "normal" if DEMO_MODE else "disabled"
+        self.quick_button = action_button(item_actions, "Criar prescrição teste rápida", self.criar_prescricao_teste,
+                                          state=simulation_state)
+        self.send_button = action_button(item_actions, "Enviar prescrição simulada", self.enviar, role="primary",
+                                         state=simulation_state)
         layout_buttons(item_actions, [remove_button, self.quick_button, self.send_button])
 
     @staticmethod
@@ -200,7 +219,9 @@ class PrescricaoApp:
         if self._loading:
             return
         self._loading = True
-        buttons = (self.add_button, self.reload_button, self.quick_button, self.send_button)
+        buttons = (self.add_button, self.reload_button)
+        if DEMO_MODE:
+            buttons += (self.quick_button, self.send_button)
         for button in buttons:
             button.configure(state="disabled")
         self.modo_dados.set("Carregando medicamentos…")
@@ -284,6 +305,8 @@ class PrescricaoApp:
         self.lista.delete(row)
 
     def criar_prescricao_teste(self):
+        if not DEMO_MODE:
+            return
         if not self.medicamentos:
             self._carregar(ao_concluir=self.criar_prescricao_teste)
             return
@@ -329,6 +352,8 @@ class PrescricaoApp:
         return payloads
 
     def enviar(self):
+        if not DEMO_MODE:
+            return
         if not self.itens:
             messagebox.showerror("Erro", "Adicione ao menos um medicamento.")
             return
