@@ -275,7 +275,18 @@ def action_button(parent, text, command, *, role="secondary", **options):
 
 def form_entry(parent, **options):
     entry = ctk.CTkEntry(parent, **({"height": FIELD_HEIGHT} | options))
-    entry.bind("<FocusIn>", reveal_focused_widget, add="+")
+    border_color = entry.cget("border_color")
+    border_width = entry.cget("border_width")
+
+    def show_focus(event):
+        entry.configure(border_color=COLORS["primary"], border_width=max(border_width, 2 * BORDER_WIDTH))
+        reveal_focused_widget(event)
+
+    def clear_focus(_event):
+        entry.configure(border_color=border_color, border_width=border_width)
+
+    entry.bind("<FocusIn>", show_focus, add="+")
+    entry.bind("<FocusOut>", clear_focus, add="+")
     return entry
 
 
@@ -403,12 +414,24 @@ def scrollable_content(outer, *, centered=False, horizontal=False, background=CO
         outer.canvas = canvas
     scrollbar = ttk.Scrollbar(scroll_area, orient="vertical", command=canvas.yview)
     bind_scrollbar_wheel(scrollbar, canvas.yview)
-    canvas.configure(yscrollcommand=scrollbar.set)
+    def update_vertical(first, last):
+        scrollbar.set(first, last)
+        needed = float(first) > 0 or float(last) < 1
+        if needed and not scrollbar.winfo_manager():
+            if centered:
+                scrollbar.place(relx=1, relheight=1, anchor="ne")
+                scrollbar.lift()
+            else:
+                scrollbar.grid(row=0, column=1, sticky="ns")
+        elif not needed and scrollbar.winfo_manager():
+            if centered:
+                scrollbar.place_forget()
+            else:
+                scrollbar.grid_remove()
 
+    canvas.configure(yscrollcommand=update_vertical)
     scroll_area.columnconfigure(0, weight=1)
     scroll_area.rowconfigure(0, weight=1)
-    if not centered:
-        scrollbar.grid(row=0, column=1, sticky="ns")
     canvas.grid(row=0, column=0, sticky="nsew")
     horizontal_bar = None
     if horizontal:
@@ -425,11 +448,6 @@ def scrollable_content(outer, *, centered=False, horizontal=False, background=CO
             height = wrapper.winfo_height()
             canvas.coords(window_id, 0, max(0, (viewport - height) // 2))
             canvas.configure(scrollregion=(0, 0, canvas.winfo_width(), max(viewport, height)))
-            if height > viewport:
-                scrollbar.place(relx=1, relheight=1, anchor="ne")
-                scrollbar.lift()
-            else:
-                scrollbar.place_forget()
         else:
             canvas.configure(scrollregion=canvas.bbox("all"))
 
@@ -450,6 +468,20 @@ def scrollable_content(outer, *, centered=False, horizontal=False, background=CO
     wrapper.bind("<Configure>", _on_frame_configure)
     canvas.bind("<Configure>", _on_canvas_configure)
     return wrapper
+
+
+def activate_modal(window, initial_focus):
+    """Ativa o diálogo ao ser mapeado, sem iniciar um loop de eventos aninhado."""
+    def activate(event=None):
+        if event is None or event.widget is window:
+            window.grab_set()
+            initial_focus.focus_set()
+
+    window.bind("<Escape>", lambda _event: window.destroy(), add="+")
+    if window.winfo_viewable():
+        activate()
+    else:
+        window.bind("<Map>", activate, add="+")
 
 
 def layout_buttons(frame, buttons):
@@ -487,7 +519,7 @@ def layout_buttons(frame, buttons):
 def add_fixed_footer(footer, buttons):
     """Mantém as ações visíveis e distribui os botões conforme a largura."""
     footer.grid(row=2, column=0, sticky="ew")
-    actions = [ttk.Button(footer, text=text, command=command, style="Navigation.TButton")
+    actions = [light_button(footer, text, command, style="Navigation.TButton")
                for text, command in buttons]
     layout_buttons(footer, actions)
     return footer

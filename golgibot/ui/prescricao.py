@@ -16,7 +16,7 @@ from golgibot.dados.prescricoes import create_prescription
 from golgibot.ui.componentes import (
     action_button, bind_page_scroll, form_entry, frame_base, layout_buttons, pack_table, page_transition, reveal_focused_widget,
 )
-from golgibot.ui.tema import COLORS, configure_window, create_window, make_card, info_banner
+from golgibot.ui.tema import COLORS, SPACING, configure_window, create_window, ctk_font, make_card, info_banner, wrap_label
 
 # Mantém o simulador compatível com a API, mas também permite funcionar sem API.
 # Isso evita travar a apresentação caso outro api.py antigo esteja rodando na porta 5000.
@@ -95,17 +95,18 @@ class PrescricaoApp:
         instructions = ("Use dados fictícios para testar o fluxo de dispensação." if DEMO_MODE
                         else "Inicie com GOLGI_DEMO=1 para enviar prescrições simuladas.")
         info_banner(wrapper, instructions).pack(
-            fill="x", pady=(0, 4)
+            fill="x", pady=(0, SPACING["xs"])
         )
         status = ctk.CTkLabel(wrapper, textvariable=self.modo_dados, text_color=COLORS["muted"],
-                              font=("Arial", 14), anchor="w", justify="left", wraplength=390)
-        status.pack(fill="x", pady=(0, 8))
+                              font=ctk_font(wrapper, "body"), anchor="w", justify="left")
+        status.pack(fill="x", pady=(0, SPACING["sm"]))
+        wrap_label(status)
 
-        form = make_card(wrapper, padx=12, pady=8)
-        form.pack(fill="x", pady=(0, 8))
+        form = make_card(wrapper)
+        form.pack(fill="x", pady=(0, SPACING["sm"]))
         form.columnconfigure(1, weight=1)
-        ctk.CTkLabel(form, text="Dados da prescrição", font=("Arial", 19, "bold")).grid(
-            row=0, column=0, columnspan=2, sticky="w", pady=(0, 4)
+        ctk.CTkLabel(form, text="Dados da prescrição", font=ctk_font(wrapper, "section_title")).grid(
+            row=0, column=0, columnspan=2, sticky="w", pady=(0, SPACING["xs"])
         )
         self.entries = {}
         fields = [
@@ -136,30 +137,30 @@ class PrescricaoApp:
         self.horizonte = self._entry_row(form, recurrence_row + 2, "Período em horas", "24")
         ctk.CTkLabel(
             form, text="Na prescrição contínua, 08:00 com intervalo de 6 h gera 08:00, 14:00, 20:00 e 02:00.",
-            text_color=COLORS["muted"], font=("Arial", 14), wraplength=360, justify="left",
-        ).grid(row=recurrence_row + 3, column=0, columnspan=2, sticky="w", pady=(4, 0))
+            text_color=COLORS["muted"], font=ctk_font(wrapper, "body"), wraplength=SPACING["xxl"] * 7, justify="left",
+        ).grid(row=recurrence_row + 3, column=0, columnspan=2, sticky="w", pady=(SPACING["xs"], 0))
 
-        add_frame = make_card(wrapper, padx=12, pady=8)
-        add_frame.pack(fill="x", pady=(0, 8))
+        add_frame = make_card(wrapper)
+        add_frame.pack(fill="x", pady=(0, SPACING["sm"]))
         add_frame.columnconfigure(1, weight=1)
-        ctk.CTkLabel(add_frame, text="Adicionar medicamento", font=("Arial", 19, "bold")).grid(
-            row=0, column=0, columnspan=2, sticky="w", pady=(0, 4)
+        ctk.CTkLabel(add_frame, text="Adicionar medicamento", font=ctk_font(wrapper, "section_title")).grid(
+            row=0, column=0, columnspan=2, sticky="w", pady=(0, SPACING["xs"])
         )
         ctk.CTkLabel(add_frame, text="Medicamento").grid(row=1, column=0, sticky="w")
         self.combo = ttk.Combobox(add_frame, width=14, state="readonly")
-        self.combo.grid(row=1, column=1, sticky="ew", padx=(8, 0), pady=3)
+        self.combo.grid(row=1, column=1, sticky="ew", padx=(SPACING["sm"], 0), pady=SPACING["xs"])
         self.combo.bind("<FocusIn>", reveal_focused_widget, add="+")
         self.qtd = self._entry_row(add_frame, 2, "Quantidade", "1")
         self.dose = self._entry_row(add_frame, 3, "Dose / observação", "")
         add_actions = tk.Frame(add_frame, bg=COLORS["surface"])
-        add_actions.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(4, 0))
+        add_actions.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(SPACING["xs"], 0))
         self.add_button = action_button(add_actions, "Adicionar item", self.adicionar_item, role="primary")
         self.reload_button = action_button(add_actions, "Recarregar lista", self._carregar)
         layout_buttons(add_actions, [self.add_button, self.reload_button])
 
-        items_card = make_card(wrapper, padx=12, pady=8)
+        items_card = make_card(wrapper)
         items_card.pack(fill="x")
-        ctk.CTkLabel(items_card, text="Itens da prescrição", font=("Arial", 19, "bold")).pack(anchor="w")
+        ctk.CTkLabel(items_card, text="Itens da prescrição", font=ctk_font(wrapper, "section_title")).pack(anchor="w")
         self.lista = ttk.Treeview(items_card, columns=("medicamento", "quantidade", "dose"),
                                   show="headings", selectmode="browse", height=5)
         self.lista.bind("<FocusIn>", reveal_focused_widget, add="+")
@@ -170,8 +171,9 @@ class PrescricaoApp:
             self.lista.column(column, width=width, stretch=False)
         pack_table(self.lista)
         details = ctk.CTkLabel(items_card, text="Selecione um item para ver os dados completos.",
-                               wraplength=360, anchor="w", justify="left", text_color=COLORS["muted"])
-        details.pack(fill="x", pady=(0, 6))
+                               anchor="w", justify="left", text_color=COLORS["text_secondary"])
+        details.pack(fill="x", pady=(0, SPACING["sm"]))
+        wrap_label(details)
 
         def show_item_details(_event):
             selection = self.lista.selection()
@@ -196,7 +198,7 @@ class PrescricaoApp:
     def _entry_row(parent, row, label, default):
         ctk.CTkLabel(parent, text=label).grid(row=row, column=0, sticky="w")
         entry = form_entry(parent, width=150)
-        entry.grid(row=row, column=1, sticky="ew", padx=(8, 0), pady=3)
+        entry.grid(row=row, column=1, sticky="ew", padx=(SPACING["sm"], 0), pady=SPACING["xs"])
         entry.insert(0, default)
         return entry
 

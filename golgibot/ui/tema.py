@@ -7,21 +7,22 @@ COLORS = {
     "primary": "#236783",
     "primary_hover": "#1B526A",
     "sidebar": "#16465C",
+    "sidebar_divider": "#103A4E",
     "sidebar_active": "#30728E",
     "primary_light": "#E3EFF5",
     "background": "#F4F7FA",
     "surface": "#FFFFFF",
     "border": "#DDE4EB",
     "text": "#1E293B",
-    "text_secondary": "#64748B",
+    "text_secondary": "#526277",
     "success": "#15803D",
     "success_bg": "#DCFCE7",
-    "warning": "#A16207",
+    "warning": "#925708",
     "warning_bg": "#FEF3C7",
     "danger": "#B91C1C",
     "danger_bg": "#FEE2E2",
     "danger_hover": "#FED0D0",
-    "neutral": "#64748B",
+    "neutral": "#526277",
     "neutral_bg": "#E2E8F0",
 }
 
@@ -161,6 +162,10 @@ def apply_theme(root):
     root.option_add("*TCombobox*Listbox.selectBackground", COLORS["primary"])
     root.option_add("*TCombobox*Listbox.selectForeground", COLORS["surface"])
 
+    # A roda segue para a página. O Listbox do menu aberto conserva sua rolagem.
+    for sequence in ("<MouseWheel>", "<Option-MouseWheel>", "<Button-4>", "<Button-5>"):
+        root.unbind_class("TCombobox", sequence)
+
     style = ttk.Style(root)
     if "clam" in style.theme_names():
         style.theme_use("clam")
@@ -204,6 +209,9 @@ def apply_theme(root):
                   foreground=[("disabled", COLORS["neutral"])])
     # Form.TEntry herda o estilo e os estados de TEntry pelo nome.
     style.configure("TCombobox", background=COLORS["background"])
+    style.map("TCombobox",
+              selectbackground=[("disabled", COLORS["neutral_bg"]), ("readonly", COLORS["surface"])],
+              selectforeground=[("disabled", COLORS["neutral"]), ("readonly", COLORS["text"])])
     style.configure("TCheckbutton", indicatorcolor=COLORS["surface"])
     style.map("TCheckbutton", indicatorcolor=[("selected", COLORS["primary"])],
               foreground=[("disabled", COLORS["neutral"])])

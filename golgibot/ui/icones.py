@@ -8,8 +8,9 @@ from golgibot.ui.tema import COLORS, ICON_SIZE
 
 _ICON_DIR = Path(__file__).resolve().parents[1] / "assets" / "icons"
 _ICON_NAMES = (
-    "archive", "chart", "clipboard", "equipment", "logout", "medicine",
-    "overview", "refresh", "restock", "search", "users",
+    "archive", "barcode", "chart", "clipboard", "equipment", "logout", "medicine",
+    "login-eye", "login-lock", "login-shield", "login-user",
+    "overview", "refresh", "restock", "robot", "search", "users",
 )
 
 

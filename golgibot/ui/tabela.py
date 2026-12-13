@@ -81,19 +81,36 @@ class DataTable(tk.Frame):
         if any(len(values) != len(self._columns) for values in updated.values()):
             raise ValueError("Cada linha deve ter um valor por coluna.")
         ordered = self._ordered(updated, self._sort)
-        selected = [row_id for row_id in self.tree.selection() if row_id in updated]
-        focused = self.tree.focus()
-        self.tree.delete(*self.tree.get_children())
-        for row_id in ordered:
-            self.tree.insert("", "end", iid=row_id, values=updated[row_id])
+        current = self.tree.get_children()
+        removed = [row_id for row_id in current if row_id not in updated]
+        if removed:
+            self.tree.delete(*removed)
+        for row_id, values in updated.items():
+            if row_id not in self._rows:
+                self.tree.insert("", "end", iid=row_id, values=values)
+            elif values != self._rows[row_id]:
+                self.tree.item(row_id, values=values)
         self._rows = updated
-        self._stripe(ordered)
-        if selected:
-            self.tree.selection_set(selected)
-        if focused in updated:
-            self.tree.focus(focused)
-        elif self.tree.focus_get() is self.tree:
+        if tuple(ordered) != current:
+            self.tree.set_children("", *ordered)
+            self._stripe(ordered)
+        if self.tree.focus_get() is self.tree:
             self._ensure_focused_row()
+
+    def append_row(self, row_id, values):
+        """Acrescenta uma linha sem reconstruir a tabela quando está sem ordenação."""
+        row_id = str(row_id)
+        values = tuple(values)
+        if not row_id or row_id in self._rows:
+            raise ValueError("Use IDs de linha distintos e não vazios.")
+        if len(values) != len(self._columns):
+            raise ValueError("Cada linha deve ter um valor por coluna.")
+        if self._sort is not None:
+            self.set_rows(self._rows | {row_id: values})
+            return
+        tag = "odd" if len(self._rows) % 2 else "even"
+        self.tree.insert("", "end", iid=row_id, values=values, tags=(tag,))
+        self._rows[row_id] = values
 
     def _ensure_focused_row(self):
         if self.tree.focus() or not (rows := self.tree.get_children()):

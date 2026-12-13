@@ -1,149 +1,157 @@
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import messagebox
+
 import serial.tools.list_ports
 
-import customtkinter as ctk
-
-from golgibot.dados.configuracao import (
-    list_coordinates,
-    populate_default_coordinates,
-    set_coordinates,
-    set_setting,
-)
 from golgibot.comunicacao.serial import _get_esp_port
-from golgibot.ui.componentes import (
-    action_button, add_fixed_footer, can_manage, form_entry, frame_base, pack_table, session_page, track_changes,
-)
-from golgibot.ui.tema import COLORS, SPACING, info_banner, make_card
+from golgibot.dados.configuracao import list_coordinates, populate_default_coordinates, set_coordinates, set_setting
+from golgibot.ui.componentes import can_manage, frame_base, layout_buttons, reveal_widget, session_page, track_changes
+from golgibot.ui.tabela import DataTable, TableColumn
+from golgibot.ui.tema import SPACING
+from golgibot.ui.widgets import AlertBanner, Card, ConfirmationDialog, EmptyState, FormField, PrimaryButton, SecondaryButton, SectionHeader
 
 
 @session_page(section="equipment", require_full_access=True)
 def mostrar_configuracoes_equipamento(root, nusp, full_access):
-    content, _footer = frame_base(root, "Configurações do equipamento")
-    card = make_card(content)
+    content, _footer = frame_base(root, "Configurações do Golgi", horizontal=False)
+    card = Card(content)
     card.pack(fill="x")
     for label, open_page in (
         ("Seleção de porta serial", mostrar_portas),
         ("Calibração de coordenadas", mostrar_calibracao),
     ):
-        action_button(card, text=label, command=lambda open_page=open_page: open_page(root, nusp)).pack(
+        SecondaryButton(card.body, label, lambda open_page=open_page: open_page(root, nusp)).pack(
             fill="x", pady=SPACING["xs"])
 
 
 @session_page(section="equipment", require_full_access=True, primary_route=False)
 def mostrar_calibracao(root, nusp, full_access):
-    wrapper, footer = frame_base(root, "Calibração de coordenadas do braço", nusp, full_access=full_access)
-    info_banner(
-        wrapper,
-        "Ajuste os valores de X e Z (em cm) para cada posição. Os valores atuais foram gerados como provisórios (10 cm por linha/coluna).",
-    ).pack(fill="x", pady=(0, 10))
-
-    empty = ctk.CTkLabel(wrapper, text="Nenhuma coordenada cadastrada. Cadastre medicamentos para preencher as posições.",
-                         wraplength=380, justify="left")
-    body = tk.Frame(wrapper, bg=COLORS["bg"])
-    cols = ("label", "x", "z", "upd")
-    tree = ttk.Treeview(body, columns=cols, show="headings", height=15)
-    for c, h, w in [("label", "Posição", 100), ("x", "X (cm)", 100), ("z", "Z (cm)", 100), ("upd", "Atualizado em", 200)]:
-        tree.heading(c, text=h); tree.column(c, width=w)
-    pack_table(tree, pady=8)
-    form = make_card(body, padx=10, pady=6)
-    form.pack(anchor="w", pady=8)
-    ctk.CTkLabel(form, text="Posição:").grid(row=0, column=0, sticky="w")
-    pos_entry = form_entry(form, width=96); pos_entry.grid(row=0, column=1, padx=6)
-    ctk.CTkLabel(form, text="X (cm):").grid(row=0, column=2, sticky="w")
-    x_entry = form_entry(form, width=80); x_entry.grid(row=0, column=3, padx=6)
-    ctk.CTkLabel(form, text="Z (cm):").grid(row=1, column=0, sticky="w")
-    z_entry = form_entry(form, width=80); z_entry.grid(row=1, column=1, padx=6)
-
-    mark_saved = track_changes(footer, pos_entry.get, x_entry.get, z_entry.get)
+    wrapper, footer = frame_base(root, "Calibração de coordenadas do braço", horizontal=False)
+    AlertBanner(wrapper, "Ajuste X e Z em centímetros para cada posição. Use as medidas verificadas no equipamento.").pack(
+        fill="x", pady=(0, SPACING["md"]))
+    table = DataTable(wrapper, (
+        TableColumn("position", "Posição", SPACING["xxl"] * 2),
+        TableColumn("x", "X (cm)", SPACING["xxl"] * 2),
+        TableColumn("z", "Z (cm)", SPACING["xxl"] * 2),
+        TableColumn("updated", "Atualizado em", SPACING["xxl"] * 4),
+    ), height=6, autohide_scrollbars=True)
+    empty = EmptyState(wrapper, "Nenhuma coordenada cadastrada")
+    form = Card(wrapper)
+    SectionHeader(form.body, "Editar coordenada").grid(row=0, column=0, columnspan=3, sticky="ew")
+    fields = tuple(FormField(form.body, name, width=1) for name in ("Posição", "X (cm)", "Z (cm)"))
+    for col, field in enumerate(fields):
+        form.body.columnconfigure(col, weight=1)
+        field.grid(row=1, column=col, sticky="ew", padx=SPACING["xs"], pady=SPACING["sm"])
+    feedback = AlertBanner(form.body, "", kind="danger")
+    mark_saved = track_changes(footer, *(field.get for field in fields))
 
     def salvar():
         if not can_manage(root, nusp):
             return
+        pos, x, z = (field.get() for field in fields)
         try:
-            set_coordinates(pos_entry.get().strip(), float(x_entry.get()), float(z_entry.get()))
-            mark_saved()
-            messagebox.showinfo("Salvo", "Coordenada atualizada.")
-            mostrar_calibracao(root, nusp)
-        except Exception as erro:
-            messagebox.showerror("Erro", str(erro))
+            set_coordinates(pos.strip(), float(x), float(z))
+        except Exception as error:
+            feedback.set_message(f"Não foi possível salvar a coordenada. {error}", "danger")
+            feedback.grid(row=2, column=0, columnspan=3, sticky="ew")
+            feedback.update_idletasks()
+            reveal_widget(feedback)
+            return
+        mark_saved()
+        messagebox.showinfo("Coordenada atualizada", "As coordenadas foram salvas.", parent=root)
+        mostrar_calibracao(root, nusp)
 
-    action_button(form, text="Salvar/atualizar", command=salvar, role="primary").grid(row=2, column=0, columnspan=4, sticky="w", pady=4)
     def repopular():
-        shell = root._app_shell
         if not can_manage(root, nusp):
             return
-        with shell.transition() as allowed:
-            if not allowed:
+        with root._app_shell.transition() as allowed:
+            if not allowed or not ConfirmationDialog.ask(
+                root, "Repopular coordenadas",
+                "As coordenadas das posições em uso serão substituídas por valores provisórios de 100 cm por linha e coluna. Continuar?",
+            ):
                 return
-            populate_default_coordinates(100.0)
+            try:
+                populate_default_coordinates(100.0)
+            except Exception as error:
+                messagebox.showerror("Falha ao repopular coordenadas", str(error), parent=root)
+                return
             atualizar_pagina()
 
-    add_fixed_footer(footer, [("Repopular padrão (100 cm)", repopular),
-                              ("Configurações do equipamento", lambda: mostrar_configuracoes_equipamento(root, nusp))])
-
+    footer.grid(row=2, column=0, sticky="ew")
+    save = PrimaryButton(footer, "Salvar/atualizar", salvar)
+    layout_buttons(footer, [
+        save,
+        SecondaryButton(footer, "Repopular padrão (100 cm)", repopular),
+        SecondaryButton(footer, "Configurações do Golgi", lambda: mostrar_configuracoes_equipamento(root, nusp)),
+    ])
 
     def atualizar_pagina():
         rows = list_coordinates()
-        tree.delete(*tree.get_children())
-        for entry in (pos_entry, x_entry, z_entry):
-            entry.delete(0, tk.END)
+        table.set_rows({
+            f"position:{row['position_label']}": (row["position_label"], f"{row['x']:.1f}",
+                                                  f"{row['z']:.1f}", row["updated_at"])
+            for row in rows
+        })
+        for field in fields:
+            field.entry.delete(0, tk.END)
         mark_saved()
+        feedback.grid_remove()
+        save.configure(state="normal" if rows else "disabled")
         if rows:
             empty.pack_forget()
-            body.pack(fill="x")
-            for row in rows:
-                tree.insert("", "end", values=(row["position_label"], f"{row['x']:.1f}",
-                                               f"{row['z']:.1f}", row["updated_at"]))
-            tree.xview_moveto(0)
+            table.pack(fill="x", pady=(0, SPACING["md"]))
+            form.pack(fill="x")
+            table.tree.xview_moveto(0)
         else:
-            body.pack_forget()
-            empty.pack(anchor="w", pady=8)
+            table.pack_forget()
+            form.pack_forget()
+            empty.pack(fill="x")
 
     return atualizar_pagina
 
 
 @session_page(section="equipment", require_full_access=True, primary_route=False)
 def mostrar_portas(root, nusp, full_access):
-    wrapper, footer = frame_base(root, "Seleção de porta serial", nusp, full_access=full_access)
-    info_banner(
-        wrapper,
-        "Portas USB detectadas. A porta selecionada será usada para enviar as coordenadas ao robô durante a dispensação.",
-    ).pack(fill="x", pady=(0, 10))
-    listings = tk.Frame(wrapper, bg=COLORS["bg"])
+    wrapper, footer = frame_base(root, "Seleção de porta serial", horizontal=False)
+    AlertBanner(wrapper, "A porta selecionada será usada para enviar as coordenadas ao robô durante a dispensação.").pack(
+        fill="x", pady=(0, SPACING["md"]))
+    listings = tk.Frame(wrapper, bg=wrapper.cget("bg"))
     listings.pack(fill="x")
-    add_fixed_footer(footer, [("Configurações do equipamento", lambda: mostrar_configuracoes_equipamento(root, nusp))])
+    footer.grid(row=2, column=0, sticky="ew")
+    layout_buttons(footer, [
+        SecondaryButton(footer, "Configurações do Golgi", lambda: mostrar_configuracoes_equipamento(root, nusp)),
+    ])
+
+    def selecionar(device):
+        if not can_manage(root, nusp):
+            return
+        try:
+            set_setting("esp_port", device)
+        except Exception as error:
+            messagebox.showerror("Falha ao selecionar a porta", str(error), parent=root)
+            return
+        messagebox.showinfo("Porta atualizada", f"Porta definida para {device}.", parent=root)
+        mostrar_portas(root, nusp)
 
     def atualizar_pagina():
         current = _get_esp_port()
         ports = list(serial.tools.list_ports.comports())
         for child in listings.winfo_children():
             child.destroy()
+        SectionHeader(listings, "Portas detectadas", f"Porta configurada · {current or 'Nenhuma'}").pack(
+            fill="x", pady=(0, SPACING["sm"]))
         if not ports:
-            ctk.CTkLabel(listings, text="Nenhuma porta serial detectada no momento.",
-                         text_color=COLORS["danger"]).pack(anchor="w", pady=10)
+            EmptyState(listings, "Nenhuma porta serial detectada").pack(fill="x")
             return
-
         for port in ports:
-            row = make_card(listings, padx=12, pady=8)
-            row.pack(anchor="w", fill="x", pady=4)
+            card = Card(listings)
+            card.pack(fill="x", pady=(0, SPACING["sm"]))
+            description = port.description
             if port.device == current:
-                ctk.CTkLabel(row, text=f"● {port.device} — {port.description}  (atual)",
-                             font=("Arial", 15, "bold"), text_color=COLORS["success"]).pack(anchor="w")
-            else:
-                ctk.CTkLabel(row, text=f"○ {port.device} — {port.description}", wraplength=360,
-                             justify="left").pack(anchor="w")
-
-                def selecionar(device=port.device):
-                    if not can_manage(root, nusp):
-                        return
-                    set_setting("esp_port", device)
-                    messagebox.showinfo("Porta atualizada", f"Porta definida para {device}.")
-                    mostrar_portas(root, nusp)
-
-                action_button(row, text="Selecionar", command=selecionar, role="primary").pack(anchor="w", pady=(4, 0))
-
-        ctk.CTkLabel(listings, text=f"Porta em uso: {current or '(nenhuma)'}",
-                     text_color=COLORS["muted"]).pack(anchor="w", pady=(12, 4))
+                description = f"{description} · Porta selecionada"
+            SectionHeader(card.body, port.device, description).pack(fill="x")
+            if port.device != current:
+                PrimaryButton(card.body, "Selecionar", lambda device=port.device: selecionar(device)).pack(
+                    anchor="w", pady=(SPACING["sm"], 0))
 
     return atualizar_pagina

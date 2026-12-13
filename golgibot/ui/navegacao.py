@@ -40,7 +40,7 @@ def _routes(full_access):
     if full_access:
         groups.append(("Administração", (
             Route("users", "Gerenciar usuários", "users", mostrar_cadastro_usuario, admin=True),
-            Route("equipment", "Configurações do equipamento", "equipment", mostrar_configuracoes_equipamento, admin=True),
+            Route("equipment", "Configurações do Golgi", "equipment", mostrar_configuracoes_equipamento, admin=True),
         )))
     return groups
 

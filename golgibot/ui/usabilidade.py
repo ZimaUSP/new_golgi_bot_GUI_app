@@ -10,24 +10,29 @@ from golgibot.dados.demonstracao import prepare_usability_test_data
 from golgibot.dados.usabilidade import list_usability_test_results, save_usability_test_result
 from golgibot.exportacao import export_usability_test_results_csv, export_usability_test_results_pdf
 from golgibot.ui.componentes import action_button, add_fixed_footer, form_entry, frame_base, layout_buttons, page_transition, pack_table
-from golgibot.ui.tema import COLORS, configure_window, info_banner, make_card
+from golgibot.ui.tema import COLORS, PAGE_MARGIN, SPACING, configure_window, ctk_font, info_banner, make_card, wrap_label
 
 
-def mostrar_dados_teste_preparados(resumo):
-    janela = ctk.CTkToplevel()
+def mostrar_dados_teste_preparados(resumo, *, parent=None):
+    janela = ctk.CTkToplevel(parent)
+    if parent is not None:
+        janela.transient(parent)
+    janela.bind("<Escape>", lambda _event: janela.destroy())
     janela.title("Dados preparados para teste de usabilidade")
     configure_window(janela, preferred=(980, 720), minimum=(320, 220))
 
-    ctk.CTkLabel(janela, text="Dados fictícios preparados para o teste", font=('Arial', 22, 'bold'), text_color=COLORS["text"]).pack(anchor="w", padx=18, pady=(14, 4))
+    heading = ctk.CTkLabel(janela, text="Dados fictícios preparados para o teste",
+                           font=ctk_font(janela, "section_title"), justify="left", anchor="w")
+    heading.pack(fill="x", padx=PAGE_MARGIN, pady=(SPACING["md"], SPACING["xs"]))
+    wrap_label(heading)
     info_banner(janela, "Use estes dados como referência durante a sessão de usabilidade.").pack(
-        fill="x", padx=18, pady=(0, 8)
+        fill="x", padx=PAGE_MARGIN, pady=(0, SPACING["sm"])
     )
 
-    txt = ctk.CTkTextbox(janela, wrap="word", font=("Consolas", 13), height=1, width=1)
+    txt = ctk.CTkTextbox(janela, wrap="word", font=ctk_font(janela, "body"), height=1, width=1)
 
     lines = []
     lines.append("RESUMO DA BASE CRIADA")
-    lines.append("-" * 70)
     lines.append(f"Medicamentos cadastrados: {resumo.get('medicines')}")
     lines.append(f"Unidades de estoque: {resumo.get('stock_units')}")
     lines.append(f"Prescrições no banco: {resumo.get('prescriptions')}")
@@ -35,23 +40,21 @@ def mostrar_dados_teste_preparados(resumo):
     lines.append(f"Prefixo de rodada: {resumo.get('barcodes_prefix')}")
     lines.append("")
     lines.append("DADOS ESTÁVEIS PARA AS TAREFAS DO FORMULÁRIO")
-    lines.append("-" * 70)
     for task in resumo.get("task_data", []):
         lines.append(f"{task.get('tarefa')}: {task.get('descricao')}")
         for item in task.get("dados", []):
             lines.append(f"  - {item}")
         lines.append("")
     lines.append("AMOSTRA DE CÓDIGOS DE BARRAS CRIADOS")
-    lines.append("-" * 70)
     for code in resumo.get("barcodes", [])[:40]:
         lines.append(f"- {code}")
     txt.insert("1.0", "\n".join(lines))
     txt.configure(state="disabled")
 
     btns = tk.Frame(janela, bg=COLORS["bg"])
-    btns.pack(side="bottom", fill="x", padx=18, pady=(4, 12))
+    btns.pack(side="bottom", fill="x", padx=PAGE_MARGIN, pady=(SPACING["xs"], SPACING["md"]))
     action_button(btns, text="Fechar", command=janela.destroy).pack(side="left")
-    txt.pack(fill="both", expand=True, padx=18, pady=8)
+    txt.pack(fill="both", expand=True, padx=PAGE_MARGIN, pady=SPACING["sm"])
 
 
 @page_transition(section="usability")
@@ -64,7 +67,7 @@ def mostrar_modo_teste(root, nusp):
     info_banner(
         wrapper,
         "Use esta tela como apoio do observador. O participante deve executar as tarefas no app principal; aqui você prepara os dados e registra tempo, erros, ajuda e percepção da interface.",
-    ).pack(fill="x", pady=(0, 12))
+    ).pack(fill="x", pady=(0, SPACING["md"]))
 
     tarefas = [
         {
@@ -118,9 +121,9 @@ def mostrar_modo_teste(root, nusp):
     ]
 
     top = make_card(wrapper)
-    top.pack(fill="x", pady=(0, 12))
-    ctk.CTkLabel(top, text="Preparação dos dados", font=('Arial', 20, 'bold'), text_color=COLORS["text"]).pack(anchor="w")
-    ctk.CTkLabel(top, text="Como o app de prescrição não será testado com a farmácia, este botão cria prescrições e códigos de barras fictícios diretamente no banco local.", wraplength=360, justify="left", text_color=COLORS["muted"]).pack(anchor="w", pady=(4, 8))
+    top.pack(fill="x", pady=(0, SPACING["md"]))
+    ctk.CTkLabel(top, text="Preparação dos dados", font=ctk_font(wrapper, "section_title"), text_color=COLORS["text"]).pack(anchor="w")
+    ctk.CTkLabel(top, text="Como o app de prescrição não será testado com a farmácia, este botão cria prescrições e códigos de barras fictícios diretamente no banco local.", wraplength=SPACING["xxl"] * 7, justify="left", text_color=COLORS["muted"]).pack(anchor="w", pady=(4, 8))
     dados_var = tk.StringVar(value="Dados de teste ainda não preparados nesta sessão.")
 
     def preparar_dados():
@@ -137,7 +140,7 @@ def mostrar_modo_teste(root, nusp):
             messagebox.showerror("Erro", f"Não foi possível preparar dados de teste.\n{erro}")
 
     action_button(top, text="Preparar dados de teste", command=preparar_dados).pack(anchor="w", pady=(2, 8))
-    ctk.CTkLabel(top, textvariable=dados_var, wraplength=360, justify="left", text_color=COLORS["muted"]).pack(anchor="w")
+    ctk.CTkLabel(top, textvariable=dados_var, wraplength=SPACING["xxl"] * 7, justify="left", text_color=COLORS["muted"]).pack(anchor="w")
 
     painel = tk.Frame(wrapper, bg=COLORS["bg"])
     painel.pack(fill="both", expand=True)
@@ -148,7 +151,7 @@ def mostrar_modo_teste(root, nusp):
     direita.pack(fill="x", pady=4)
     direita.columnconfigure(1, weight=1)
 
-    ctk.CTkLabel(esquerda, text="Roteiro de tarefas", font=('Arial', 20, 'bold'), text_color=COLORS["text"]).pack(anchor="w", pady=(0, 6))
+    ctk.CTkLabel(esquerda, text="Roteiro de tarefas", font=ctk_font(wrapper, "section_title"), text_color=COLORS["text"]).pack(anchor="w", pady=(0, 6))
     lista = tk.Listbox(esquerda, height=8, width=1, exportselection=False)
     lista.pack(fill="x", pady=(0, 8))
     for t in tarefas:
@@ -168,7 +171,7 @@ def mostrar_modo_teste(root, nusp):
     lista.selection_set(0)
     mostrar_tarefa()
 
-    ctk.CTkLabel(direita, text="Registro da tarefa", font=('Arial', 20, 'bold'), text_color=COLORS["text"]).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 8))
+    ctk.CTkLabel(direita, text="Registro da tarefa", font=ctk_font(wrapper, "section_title"), text_color=COLORS["text"]).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 8))
 
     ctk.CTkLabel(direita, text="Código do participante:").grid(row=1, column=0, sticky="w", pady=3)
     participante_entry = form_entry(direita, width=144)
@@ -181,7 +184,7 @@ def mostrar_modo_teste(root, nusp):
     perfil_combo.grid(row=2, column=1, sticky="w", pady=3)
 
     status_var = tk.StringVar(value="Nenhuma tarefa em andamento.")
-    ctk.CTkLabel(direita, textvariable=status_var, wraplength=360, justify="left", text_color=COLORS["primary"]).grid(row=3, column=0, columnspan=2, sticky="w", pady=(8, 8))
+    ctk.CTkLabel(direita, textvariable=status_var, wraplength=SPACING["xxl"] * 7, justify="left", text_color=COLORS["primary"]).grid(row=3, column=0, columnspan=2, sticky="w", pady=(8, 8))
 
     task_state = {"start": None, "clicks": 0, "active": False}
     page = footer.master
@@ -193,7 +196,15 @@ def mostrar_modo_teste(root, nusp):
             task_state["clicks"] += 1
 
     click_binding = root.bind("<Button-1>", contar_clique, add="+")
-    page.bind("<Destroy>", lambda _event: root.unbind("<Button-1>", click_binding), add="+")
+    def stop_counting(_event):
+        # Em Python 3.11, unbind(sequence, id) remove também os demais callbacks da sequência.
+        script = root.bind("<Button-1>")
+        prefix = f'if {{"[{click_binding} '
+        kept = "\n".join(line for line in script.splitlines() if not line.startswith(prefix))
+        root.tk.call("bind", root._w, "<Button-1>", kept)
+        root.deletecommand(click_binding)
+
+    page.bind("<Destroy>", stop_counting, add="+")
 
     def iniciar_tarefa():
         if not lista.curselection():
@@ -281,11 +292,11 @@ def mostrar_modo_teste(root, nusp):
     notas_text = ctk.CTkTextbox(direita, height=144, width=1, wrap="word")
     notas_text.grid(row=13, column=0, columnspan=2, sticky="ew", pady=(0, 8))
 
-    ctk.CTkLabel(direita, text="Perguntas rápidas ao final de cada tarefa: O que você esperava que acontecesse? A mensagem estava clara? A letra/cor cansou? Você se sentiria seguro fazendo isso em plantão?", wraplength=360, justify="left", text_color=COLORS["muted"]).grid(row=14, column=0, columnspan=2, sticky="w")
+    ctk.CTkLabel(direita, text="Perguntas rápidas ao final de cada tarefa: O que você esperava que acontecesse? A mensagem estava clara? A letra/cor cansou? Você se sentiria seguro fazendo isso em plantão?", wraplength=SPACING["xxl"] * 7, justify="left", text_color=COLORS["muted"]).grid(row=14, column=0, columnspan=2, sticky="w")
 
     resultados_frame = make_card(wrapper)
     resultados_frame.pack(fill="both", expand=True, pady=(12, 6))
-    ctk.CTkLabel(resultados_frame, text="Resultados já registrados", font=('Arial', 20, 'bold'), text_color=COLORS["text"]).pack(anchor="w", pady=(0, 6))
+    ctk.CTkLabel(resultados_frame, text="Resultados já registrados", font=ctk_font(wrapper, "section_title"), text_color=COLORS["text"]).pack(anchor="w", pady=(0, 6))
     cols = ("part", "perfil", "tarefa", "dur", "res", "ajuda", "erros", "cliques", "fac", "seg", "conf")
     tree = ttk.Treeview(resultados_frame, columns=cols, show="headings", height=8)
     for col, head, width in [

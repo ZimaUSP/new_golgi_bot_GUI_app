@@ -20,14 +20,18 @@ from golgibot.dados.estoque import (
     update_medicine_type,
 )
 from golgibot.ui.componentes import (
-    action_button, form_entry, format_date_entry, pack_table, track_changes,
+    action_button, pack_table, track_changes,
     can_manage as has_management_access,
     _trace_auto_filter, add_fixed_footer, frame_base, layout_buttons, page_transition, reveal_widget, session_page,
 )
+from golgibot.ui.icones import load_icon
 from golgibot.ui.stock_grid import STATES, StockCell, StockGrid, stock_legend
 from golgibot.ui.tabela import DataTable, TableColumn
-from golgibot.ui.tema import COLORS, SPACING, info_banner, make_card, plain_label
-from golgibot.ui.widgets import AlertBanner, Card, CardGrid, FormField, PrimaryButton, SearchField, SectionHeader, SecondaryButton, StatCard
+from golgibot.ui.tema import COLORS, SPACING
+from golgibot.ui.widgets import (
+    AlertBanner, Card, CardGrid, DateField, EmptyState, FormField, PrimaryButton, SearchField,
+    SectionHeader, SecondaryButton, SelectField, StatCard,
+)
 
 
 _MEDICINE_FIELDS = (
@@ -204,108 +208,162 @@ def _medicine_combo_values():
 
 @session_page(section="restock")
 def gerenciar_estoque(root, nusp, full_access):
-    from golgibot.ui.usuarios import menu_tipo
+    wrapper, footer = frame_base(root, "Reposição de estoque", nusp, full_access=full_access, horizontal=False)
+    empty = EmptyState(wrapper, "Nenhum medicamento cadastrado")
+    body = tk.Frame(wrapper, bg=COLORS["background"])
+    cards = CardGrid(body, min_width=SPACING["xxl"] * 6, max_columns=2)
+    cards.pack(fill="x", pady=(0, SPACING["md"]))
 
-    wrapper, footer = frame_base(root, "Gerenciamento de estoque / reestocagem", nusp, full_access=full_access)
-    info_banner(wrapper, "Bipe várias unidades e salve todas de uma vez. Erros de validade, duplicidade ou código inválido aparecem antes de salvar.").pack(fill="x", pady=(0, 10))
-    status_vazio = plain_label(wrapper, text="Nenhum tipo de medicamento cadastrado.")
-    body = tk.Frame(wrapper, bg=COLORS["bg"])
+    identification = Card(cards)
+    cards.add(identification)
+    SectionHeader(identification.body, "Identificação do medicamento").pack(fill="x")
     lookup = {}
-    form = make_card(body, padx=10, pady=8)
-    form.pack(fill="x")
-    form.columnconfigure(1, weight=1)
-    ctk.CTkLabel(form, text="Tipo de medicamento:").grid(row=0, column=0, sticky="w", pady=3)
-    combo = ttk.Combobox(form, width=14, state="readonly")
-    combo.grid(row=0, column=1, sticky="ew", pady=3, padx=6)
-    ctk.CTkLabel(form, text="Validade (dd/mm/aaaa):").grid(row=1, column=0, sticky="w", pady=3)
-    validade_entry=form_entry(form, width=144)
-    validade_entry.grid(row=1, column=1, sticky="w", pady=3, padx=6)
-    validade_entry.bind("<KeyRelease>", lambda e: format_date_entry(e, validade_entry))
-    ctk.CTkLabel(form, text="Código de barras:").grid(row=2, column=0, sticky="w", pady=3)
-    codigo_entry=form_entry(form, width=170)
-    codigo_entry.grid(row=2, column=1, sticky="w", pady=3, padx=6)
-    tree=ttk.Treeview(body, columns=("codigo","validade","status"), show="headings", height=10)
-    for c,h,w in [("codigo","Código de barras",230),("validade","Validade",130),("status","Status",360)]:
-        tree.heading(c,text=h); tree.column(c,width=w)
-    pack_table(tree, pady=10)
-    staged=[]
-    mark_saved = track_changes(footer, lambda: bool(staged), combo.get, validade_entry.get, codigo_entry.get)
+    quantities = {}
+
+    def show_medicine(label):
+        med = lookup[label]
+        position = med.get("position_label") or "Indisponível"
+        quantity = quantities.get(med["id"], "Indisponível")
+        summary.set_description(f"{_medicine_title(med)}\nPosição {position} · Estoque atual {quantity}")
+
+    medicine = SelectField(identification.body, "Medicamento", (), on_select=show_medicine)
+    medicine.pack(fill="x", pady=(SPACING["sm"], 0))
+    summary = SectionHeader(identification.body, None)
+    summary.pack(fill="x")
+    expiration = DateField(identification.body, "Validade das unidades", width=1)
+    expiration.pack(fill="x", pady=(SPACING["sm"], 0))
+
+    reading = Card(cards)
+    cards.add(reading)
+    heading = tk.Frame(reading.body, bg=COLORS["surface"])
+    heading.pack(fill="x")
+    ctk.CTkLabel(heading, text="", image=load_icon(heading, "barcode")).pack(
+        side="left", padx=(0, SPACING["sm"]))
+    SectionHeader(heading, "Leitura de códigos").pack(side="left", fill="x", expand=True)
+    barcode = FormField(reading.body, "Código de barras", width=1, border_color=COLORS["primary"])
+    barcode.pack(fill="x", pady=SPACING["sm"])
+    scan_feedback = AlertBanner(reading.body, "Aguardando leitura.")
+    scan_feedback.pack(fill="x")
+
+    units = Card(body)
+    units.pack(fill="x")
+    unit_header = SectionHeader(units.body, "Unidades adicionadas")
+    unit_header.pack(fill="x", pady=(0, SPACING["sm"]))
+    table = DataTable(units.body, (
+        TableColumn("barcode", "Código de barras", width=210),
+        TableColumn("expiration", "Validade", width=100),
+        TableColumn("status", "Status", width=170),
+    ), height=5)
+    no_units = EmptyState(units.body, "Nenhuma unidade adicionada")
+    staged = {}
+
+    mark_saved = track_changes(footer, lambda: bool(staged), medicine.get, expiration.get, barcode.get)
     footer.master.leave_message = (
         "Deseja descartar os campos e a lista de reposição desta página? "
         "As unidades já gravadas no estoque serão mantidas."
     )
-    status_var=tk.StringVar(value="")
-    ctk.CTkLabel(body, textvariable=status_var, wraplength=360, text_color=COLORS["danger"]).pack(anchor="w")
-    def bipar():
-        code=codigo_entry.get().strip(); exp=validade_entry.get().strip()
-        if not code:
-            status_var.set("Informe o código de barras."); return
+
+    def update_unit_count():
+        unit_header.set_description(f"{len(staged)} unidade(s) na lista")
+
+    def reveal_reading(_event=None):
+        reading.update_idletasks()
+        top = barcode.winfo_rooty() - reading.winfo_rooty()
+        reveal_widget(reading, top=top)
+
+    def bipar(_event=None):
+        code = barcode.get().strip()
         try:
-            exp_norm=normalize_expiration_date(exp)
-            # add_stock_unit fará a validação final de vencimento/duplicidade. Aqui simulamos inserindo em lista temporária.
+            if not code:
+                raise ValueError("Informe o código de barras.")
+            validity = expiration.get_iso()
             if get_stock_unit_by_qrcode(code):
                 raise ValueError("Código já cadastrado no estoque.")
-            if any(x[0]==code for x in staged):
+            if code in staged:
                 raise ValueError("Código já bipado nesta reposição.")
-            if datetime.strptime(exp_norm, "%Y-%m-%d").date() < datetime.now().date():
+            expiration_date = datetime.strptime(validity, "%Y-%m-%d").date()
+            if expiration_date < datetime.now().date():
                 raise ValueError("Medicamento vencido. Cadastro bloqueado.")
-            staged.append((code, exp_norm))
-            line = tree.insert("", "end", values=(code, datetime.strptime(exp_norm, "%Y-%m-%d").strftime("%d/%m/%Y"), "OK - aguardando salvar"))
-            tree.see(line)
-            codigo_entry.delete(0, tk.END); codigo_entry.focus_set(); status_var.set("")
-        except Exception as erro:
-            status_var.set(str(erro))
+        except Exception as error:
+            scan_feedback.set_message(str(error), "danger")
+            barcode.entry.select_range(0, tk.END)
+        else:
+            staged[code] = validity
+            table.append_row(code, (code, expiration_date.strftime("%d/%m/%Y"), "Aguardando confirmação"))
+            if len(staged) == 1:
+                no_units.pack_forget()
+                table.pack(fill="x")
+            update_unit_count()
+            table.tree.see(code)
+            barcode.entry.delete(0, tk.END)
+            scan_feedback.set_message("Código válido. Aguardando próxima leitura.", "success")
+        barcode.entry.focus_set()
+        reveal_reading()
+        return "break"
+
     def salvar_lote():
         if not staged:
-            messagebox.showwarning("Sem itens", "Bipe ao menos uma unidade antes de salvar."); return
+            scan_feedback.set_message("Bipe ao menos uma unidade antes de confirmar.", "warning")
+            barcode.entry.focus_set()
+            return
         try:
-            med=lookup[combo.get()]
-            for code, exp_norm in staged:
-                add_stock_unit(med["id"], code, "", exp_norm, "", "", nusp)
-            mark_saved()
-            messagebox.showinfo("Reestoque salvo", f"{len(staged)} unidade(s) salvas no estoque.")
-            gerenciar_estoque(root, nusp, preselected_medicine_id=med["id"])
-        except Exception as erro:
-            messagebox.showerror("Erro", f"Não foi possível salvar o lote.\n{erro}")
-    codigo_entry.bind("<Return>", lambda event: bipar())
-    btns = tk.Frame(body, bg=COLORS["bg"])
-    btns.pack(fill="x", pady=8)
+            med = lookup[medicine.get()]
+            for code, validity in staged.items():
+                add_stock_unit(med["id"], code, "", validity, "", "", nusp)
+        except Exception as error:
+            messagebox.showerror("Erro", f"Não foi possível salvar o lote.\n{error}", parent=root)
+            return
+        mark_saved()
+        messagebox.showinfo("Reestoque salvo", f"{len(staged)} unidade(s) salvas no estoque.", parent=root)
+        gerenciar_estoque(root, nusp, preselected_medicine_id=med["id"])
 
     def limpar_lote():
         staged.clear()
-        tree.delete(*tree.get_children())
-        status_var.set("")
+        table.set_rows({})
+        table.pack_forget()
+        no_units.pack(fill="x")
+        update_unit_count()
+        scan_feedback.set_message("Aguardando leitura.")
 
-    layout_buttons(btns, [
-        action_button(btns, text="Bipar / adicionar à lista", command=bipar),
-        action_button(btns, text="Salvar lote de reestoque", command=salvar_lote, role="primary"),
-        action_button(btns, text="Limpar lista", command=limpar_lote),
-    ])
+    def clear_and_focus():
+        limpar_lote()
+        barcode.entry.focus_set()
+
+    barcode.entry.bind("<FocusIn>", reveal_reading, add="+")
+    barcode.entry.bind("<Return>", bipar)
+    footer.grid(row=2, column=0, sticky="ew")
+    add = SecondaryButton(footer, "Adicionar à lista", bipar)
+    clear = SecondaryButton(footer, "Limpar lista", clear_and_focus)
+    confirm = PrimaryButton(footer, "Confirmar reposição", salvar_lote)
+    stock = SecondaryButton(footer, "Consultar estoque", lambda: mostrar_estoque(root, nusp))
+    layout_buttons(footer, [add, clear, confirm, stock])
 
     def atualizar_pagina(preselected_medicine_id=None):
-        nonlocal lookup
+        nonlocal lookup, quantities
         values, lookup = _medicine_combo_values()
-        combo.configure(values=values)
+        quantities = {item["medicine_id"]: item["stock_qty"] for item in get_stock_summary_by_position()} if values else {}
+        medicine.combo.configure(values=values)
         limpar_lote()
-        validade_entry.delete(0, tk.END)
-        codigo_entry.delete(0, tk.END)
+        expiration.entry.delete(0, tk.END)
+        barcode.entry.delete(0, tk.END)
+        for button in (add, clear, confirm):
+            button.configure(state="normal" if values else "disabled")
         if values:
             selected_index = next((i for i, label in enumerate(values)
                                    if preselected_medicine_id is not None
                                    and int(lookup[label]["id"]) == int(preselected_medicine_id)), 0)
-            combo.current(selected_index)
-            status_vazio.pack_forget()
+            medicine.combo.current(selected_index)
+            show_medicine(medicine.get())
+            empty.pack_forget()
             body.pack(fill="x")
-            footer.master.initial_focus = codigo_entry
+            footer.master.initial_focus = barcode.entry
         else:
-            combo.set("")
+            medicine.combo.set("")
             body.pack_forget()
-            status_vazio.pack(anchor="w")
+            empty.pack(fill="x")
             footer.master.initial_focus = None
         mark_saved()
 
-    add_fixed_footer(footer, [("Consultar estoque", lambda: mostrar_estoque(root, nusp)),
-                              ("Voltar ao menu", lambda: menu_tipo(root, nusp))])
     return atualizar_pagina
 
 

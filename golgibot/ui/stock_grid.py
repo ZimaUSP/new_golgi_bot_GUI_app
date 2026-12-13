@@ -88,6 +88,8 @@ class StockGrid(HorizontalScrollCanvas):
 
     def set_cells(self, cells):
         previous = self._cells
+        if cells == previous:
+            return
         self._cells = dict(cells)
         if previous.keys() != self._cells.keys():
             self._positions_in_order = tuple(sorted(cells))

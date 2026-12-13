@@ -15,10 +15,11 @@ from golgibot.dados.estoque import get_stock_unit_by_qrcode
 from golgibot.dados.prescricoes import get_prescription_by_id, get_prescription_items, get_prescriptions, shift_label
 from golgibot.exportacao import export_dispensation_report_pdf, export_hu_receipt_pdf
 from golgibot.comunicacao.serial import _enviar_coordenadas_lote
+from golgibot.ui.coleta import aguardar_coleta
 from golgibot.ui.componentes import (
     bind_page_scroll, reveal_widget, scrollable_content,
     _trace_auto_filter,
-    add_fixed_footer, layout_buttons,
+    activate_modal, add_fixed_footer, layout_buttons,
     frame_base, track_changes, page_transition,
     session_page,
 )
@@ -321,7 +322,6 @@ def gerar_relatorio_dispensacao(root, nusp, prescricao):
     bind_page_scroll(janela)
     body = Card(scrollable_content(janela))
     body.pack(fill="x")
-    janela.grab_set()
 
     pid = prescricao["id"]
     modelos = {
@@ -348,6 +348,7 @@ def gerar_relatorio_dispensacao(root, nusp, prescricao):
         actions.append(SecondaryButton(botoes, "Imprimir", lambda: executar(imprimir=True)))
     actions.append(SecondaryButton(botoes, "Fechar", janela.destroy))
     layout_buttons(botoes, actions)
+    activate_modal(janela, actions[0])
 
 
 @page_transition(section="prescriptions")
@@ -439,7 +440,10 @@ def dispensar_itens_lote(root, nusp, prescricao, items, *, progress=None):
         progress.update_idletasks()
         reveal_widget(progress)
         progress.update_idletasks()
-    ok, erros, enviados = _enviar_coordenadas_lote(items)
+    resultado = aguardar_coleta(root, _enviar_coordenadas_lote, items)
+    if resultado is None:
+        return
+    ok, erros, enviados = resultado
     if not ok:
         erro_txt = "\n".join(erros[:6])
         if enviados:
@@ -536,7 +540,7 @@ def dispensar_itens_lote(root, nusp, prescricao, items, *, progress=None):
         nonlocal pending
         errors = validar_codigos()
         if errors:
-            show_feedback("Não foi possível confirmar. Verifique na máquina e use 'Dispensar novamente'.\n"
+            show_feedback("Não foi possível confirmar. Verifique na máquina e use 'Limpar leituras'.\n"
                           + "\n".join(errors[:8]), "danger", reveal=True)
             return
 
@@ -551,7 +555,7 @@ def dispensar_itens_lote(root, nusp, prescricao, items, *, progress=None):
             messagebox.showinfo("Baixa registrada", f"{len(entries)} unidade(s) dispensada(s) com rastreabilidade.")
             mostrar_dispensacao(root, nusp, prescricao)
         except Exception as erro:
-            show_feedback(f"Erro ao salvar: {erro}\nVerifique o equipamento e clique em Dispensar novamente.",
+            show_feedback(f"Erro ao salvar: {erro}\nVerifique o equipamento e use Limpar leituras.",
                           "danger", reveal=True)
 
     def limpar_para_tentar():
@@ -567,7 +571,7 @@ def dispensar_itens_lote(root, nusp, prescricao, items, *, progress=None):
         confirm_button.configure(state="disabled")
     layout_buttons(btns, [
         confirm_button,
-        SecondaryButton(btns, "Dispensar novamente", limpar_para_tentar),
+        SecondaryButton(btns, "Limpar leituras", limpar_para_tentar),
         SecondaryButton(btns, "Pausar para emergência", lambda: mostrar_prescricoes(root, nusp)),
     ])
     add_fixed_footer(footer, [("Voltar para prescrição", lambda: mostrar_dispensacao(root, nusp, prescricao)), ("Voltar ao menu", lambda: menu_tipo(root, nusp))])
